@@ -1,0 +1,12 @@
+/target
+/.cargo
+/cache
+/packs/build
+/packs/cache
+/captures
+.dev-env
+__pycache__/
+*.wasm.cwasm
+*.pyc
+.DS_Store
+Thumbs.db
