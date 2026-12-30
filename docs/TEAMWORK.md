@@ -30,7 +30,7 @@ Run one wave per phase so trait boundaries stay locked and workers never collide
 | :--- | :--- | :--- |
 | `vfs-engineer` | `crates/potemkin-vfs/` | `P1.1` – `P1.6` |
 | `net-engineer` | `crates/potemkin-net/` | `P1.7` – `P1.11` |
-| `vault-engineer` | `crates/potemkin-vault/` | `P1.18` – `P1.21` |
+| `vault-engineer` | `crates/potemkin-vault/` | `P1.18` – `P1.22` |
 | `runtime-engineer` | `crates/potemkin-runtime/` | `P1.12` – `P1.16` |
 
 - **Coordinator Merge (`P1.17`):** Merge all 4 branches, wire integration tests across `vfs` + `net` + `vault` + `runtime`, run `scripts/gate.sh`.

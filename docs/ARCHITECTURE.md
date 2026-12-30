@@ -152,10 +152,13 @@ Potemkin protects **both directions** of the boundary—the host from a prompt-i
    - **Layer 1 — Synthetic Linux defaults:** `HOME=/home/<user>`, `USER=<user>`, `LOGNAME=<user>`, `SHELL=/bin/bash`, `PATH=/usr/local/bin:/usr/bin:/bin`, `TERM=xterm-256color`, `LANG=C.UTF-8`.
    - **Layer 2 — Global Potemkin profile (host user config, opt-in):** Safe shared defaults configured once for every sandbox spun up on that machine (e.g. git author, locale/TZ, preferred editor, default safe vars, shared pack/policy presets)—completely separate from raw host `std::env`.
    - **Layer 3 — Per-sandbox overrides & cherry-picked mappings:** Instance-specific env vars stored in the sandbox's KV store or passed via builder (`.env(k, v)`, `.env_from_host(k)`, `.env_map_from_host(host_k, guest_k)`).
-3. **Built-in Sandbox KV & Secret Store (`potemkin-vault`):**
-   - Every sandbox can back its per-sandbox env vars, config values, and API credentials in a typed KV store with explicit visibility scopes:
-     - `GuestVisible` — materialized into the sandbox's environment (for safe config/non-sensitive values or explicitly granted dev keys).
-     - `HostInjectOnly` — **never** enters guest env or guest memory; resolved exclusively by `potemkin-net` to inject auth headers on exact allowed `(domain, path)` rules.
+3. **Built-in Sandbox KV & Secret Store (`potemkin-vault`) + Opaque Secret Handles & Egress Scrubbing:**
+   - Every sandbox backs its per-sandbox env vars, config values, and API credentials in a typed KV store with explicit visibility & security classes:
+     - `GuestVisible` — non-sensitive config materialized directly into the sandbox environment.
+     - `ProtectedSecret` — flagged strong-security secrets (API keys, auth tokens, passwords, signing keys) that **never reach the AI model raw**:
+       - **Metadata & opaque handle only:** The AI/harness sees only the key's name, description, and allowed scope (e.g., handle `{{POTEMKIN_SECRET:MY_API_KEY}}` or metadata listing `"MY_API_KEY" -> ["api.example.com"]`).
+       - **Trusted-boundary reconstruction:** When the AI passes a handle in a network call (`potemkin-net`) or authorized `HostCommandBridge`, the host reconstructs the real value **only** at the trusted boundary and **only** when the target host/bridge matches the secret's allowlist (attempting to send the handle to an unapproved host or `echo` it fails/stays opaque).
+       - **Streaming LLM Egress Redactor (`SecretRedactor`):** Every output stream crossing from Potemkin back to the AI model (`stdout`, `stderr`, `read_file`, `vfs_diff`, `ExecEvent`, error traces) is scrubbed for every registered `ProtectedSecret` (including raw, URL-encoded, Base64, hex, and JSON-escaped variants) and replaced with `[REDACTED:<KEY_NAME>]`—preserving metadata so the AI and harness stay coherent while guaranteeing raw secrets never enter the LLM context window (even if a remote server echoes headers back!).
    - All secret buffers and derived keys are wiped from memory on drop (`zeroize`).
 4. **Optional At-Rest Sandbox Encryption (Off by Default):**
    - Ephemeral/dev sandboxes run with zero password friction by default.
@@ -165,10 +168,26 @@ Potemkin protects **both directions** of the boundary—the host from a prompt-i
 
 ```rust
 pub enum SecretVisibility {
-    /// Materialized into the guest's POSIX environment.
+    /// Non-sensitive value materialized directly into the guest's POSIX environment.
     GuestVisible,
-    /// Never visible inside guest env or memory; injected only at the host HTTP boundary.
-    HostInjectOnly { allowed_hosts: Vec<String> },
+    /// Strong-security secret: raw bytes never reach the AI model.
+    /// Exposed only as metadata + opaque handle (`{{POTEMKIN_SECRET:<NAME>}}`),
+    /// reconstructed strictly at approved host network/bridge boundaries,
+    /// and scrubbed from all outbound streams (`[REDACTED:<NAME>]`).
+    ProtectedSecret {
+        description: Option<String>,
+        allowed_hosts: Vec<String>,
+        allowed_bridges: Vec<String>,
+    },
+}
+
+/// Metadata-only view safe to expose to the AI model and harness prompts.
+pub struct SecretMetadata {
+    pub name: String,
+    pub handle: String, // e.g. "{{POTEMKIN_SECRET:ELEVENLABS_API_KEY}}"
+    pub description: Option<String>,
+    pub allowed_hosts: Vec<String>,
+    pub allowed_bridges: Vec<String>,
 }
 
 pub enum VaultLockMode {

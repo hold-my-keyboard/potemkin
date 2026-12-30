@@ -15,7 +15,7 @@ Potemkin provides an **embeddable, cross-platform faux-Linux POSIX sandbox and A
 2. **Real-time & UI host safety (Faber Studio constraint):** Guest execution never blocks host UI or real-time audio (`faberd`) threads. Every execution enforces hard Wasmtime linear memory limits, fuel/epoch preemption, stdout/stderr caps, wall-clock timeouts, and immediate cancellation.
 3. **Identical faux Linux on Windows, macOS, and Linux:** Every spun-up instance gets a normal default Linux subsystem (standard FHS tree, default user + `/home/<user>`, wide-open passwordless virtual `sudo` inside the sandbox, arbitrary host mounts at any path like `/data` or `/home/<user>/project`, and coherent synthetic `/proc`, `/sys`, `/dev`, and drive/device telemetry). Host OS quirks and real host hardware/drives never leak across boundaries.
 4. **Strict one-way crate modularity:** Core crates (`vfs`, `net`, `runtime`, `packs`, `harness`, `potemkin`) contain **zero** TUI or LLM-provider dependencies. `fluers` embeds only the layers and packs it wants.
-5. **Bidirectional default-deny & prompt-injection resilience:** Empty VFS except explicit mounts; **zero raw host env inheritance**; tiered global Potemkin profile + per-sandbox KV/secret store (`GuestVisible` vs `HostInjectOnly` secrets); **optional at-rest AEAD encryption** (`Argon2id` + `XChaCha20-Poly1305`) so persisted sandbox files and keys stay opaque even to a rogue AI on the host until unlocked; deny-all network unless explicitly allowed; opt-in host bridges with path translation, arg validation, and scrubbed env.
+5. **Bidirectional default-deny & prompt-injection resilience:** Empty VFS except explicit mounts; **zero raw host env inheritance**; tiered global Potemkin profile + per-sandbox KV/secret store where strong-security keys (`ProtectedSecret`) **never reach the AI model raw** (exposed only as metadata + opaque handles reconstructed strictly at approved host network/bridge boundaries, backed by a streaming LLM egress redactor replacing raw/encoded leaks with `[REDACTED:<KEY_NAME>]`); **optional at-rest AEAD encryption** (`Argon2id` + `XChaCha20-Poly1305`) so persisted sandbox files and keys stay opaque even to a rogue AI on the host until unlocked; deny-all network unless explicitly allowed; opt-in host bridges with path translation, arg validation, and scrubbed env.
 6. **Conformance-driven Definition of Done:** Quality is measured by running upstream **POSIX/Bash**, **coreutils**, and **CPython `Lib/test`** suites directly inside Potemkin, plus adversarial sandbox-escape tests.
 
 ### Rust Engineering Standards (Mandatory for All Crates & Workers)
@@ -50,7 +50,7 @@ potemkin-tui (bin: ratatui demo + built-in AI harness + optional vault unlock)
 | :--- | :--- | :--- | :--- |
 | `potemkin-vfs` | `crates/potemkin-vfs` | Virtual POSIX FS, mount table, `MemoryMount`, scoped host mounts, `CopyOnWriteMount` + diff/commit/rollback, `/proc`, `/sys`, `/dev`, faux `/home` & `/etc`, virtual perms/symlinks | *(none)* |
 | `potemkin-net` | `crates/potemkin-net` | `NetworkPolicy` trait, default-deny engine, domain/CIDR allow/deny, SSRF/private-IP guard, byte & rate caps, HTTP/TLS proxy & secret-injection hooks, audit sink | *(none)* |
-| `potemkin-vault` | `crates/potemkin-vault` | Global Potemkin env/config profile, per-sandbox KV & secret store (`GuestVisible` vs `HostInjectOnly`), optional at-rest AEAD container encryption (`Argon2id` + `XChaCha20-Poly1305` + `zeroize`) for unlock-to-mount sandboxes | *(none)* |
+| `potemkin-vault` | `crates/potemkin-vault` | Global Potemkin env/config profile, per-sandbox KV & secret store (`GuestVisible` vs `ProtectedSecret` opaque handles + `SecretMetadata`), streaming LLM egress `SecretRedactor`, optional at-rest AEAD container encryption (`Argon2id` + `XChaCha20-Poly1305` + `zeroize`) | *(none)* |
 | `potemkin-runtime` | `crates/potemkin-runtime` | Wasmtime `Engine` + module cache, WASI preview1/2 host adapters wired to `vfs` & `net`, layered env resolution via `vault`, shell evaluator, virtual fd/pipe/process manager, `CommandProvider` (built-in / Wasm / `HostCommandBridge`), resource limits & cancellation | `potemkin-vfs`, `potemkin-net`, `potemkin-vault` |
 | `potemkin-packs` | `crates/potemkin-packs` | Pack manifest format, SHA-256 verification, precompiled `.cwasm` caching, build/fetch recipes for `uutils/coreutils`, CPython 3 (`wasm32-wasip1`), optional audio/FFmpeg packs | `potemkin-vfs`, `potemkin-runtime` |
 | `potemkin-harness` | `crates/potemkin-harness` | AI-facing session & tool layer (`bash`, `python`, file ops, VFS diff/commit), JSON tool schemas, structured streaming event bus (`ExecEvent`), `fluers` integration helpers | `potemkin-vfs`, `potemkin-net`, `potemkin-vault`, `potemkin-runtime`, `potemkin-packs` |
@@ -92,7 +92,7 @@ When executing this plan with `/teamwork`:
 - [ ] **P0.3** Define and freeze v0.1 core trait contracts & error types:
   - `potemkin-vfs`: `VfsPath`, `OpenFlags`, `Metadata`, `FileType`, `DirEntry`, `VfsMount`, `VfsError` (mapped to POSIX `Errno`).
   - `potemkin-net`: `NetworkPolicy`, `NetRequest`, `NetDecision`, `NetLimits`, `NetAuditEvent`, `NetError`.
-  - `potemkin-vault`: `GlobalProfile`, `EnvPolicy`, `KvStore`, `SecretVisibility` (`GuestVisible` | `HostInjectOnly`), `VaultLockMode`, `VaultError`.
+  - `potemkin-vault`: `GlobalProfile`, `EnvPolicy`, `KvStore`, `SecretVisibility` (`GuestVisible` | `ProtectedSecret`), `SecretMetadata`, `SecretRedactor`, `VaultLockMode`, `VaultError`.
   - `potemkin-runtime`: `CommandProvider`, `ExecRequest`, `ExecOutput`, `ExecLimits`, `ProcessContext`, `HostCommandBridge`.
   - `potemkin-harness`: `ExecEvent`, `ToolDefinition`, `SessionConfig`.
 - [ ] **P0.4** Add `scripts/gate.sh` (runs `fmt --check`, `clippy --workspace --all-targets --all-features -- -D warnings`, `test --workspace`, `doc --workspace --no-deps`, `cargo audit`) and GitHub Actions workflow template for Linux, macOS, and Windows.
@@ -120,7 +120,7 @@ When executing this plan with `/teamwork`:
 - [ ] **P1.7** Implement `PolicyEngine` (default-deny): ordered allow/deny rules by exact host, wildcard domain (`*.example.com`), CIDR/IP range, port, and protocol (TCP/UDP/HTTP/HTTPS).
 - [ ] **P1.8** Implement SSRF & local-network protection: block loopback (`127.0.0.0/8`, `::1`), RFC 1918 private ranges, link-local (`169.254.0.0/16`, `fe80::/10`), and cloud metadata IPs by default (post-DNS resolution check to defeat DNS rebinding).
 - [ ] **P1.9** Implement traffic governance: per-session & per-connection byte quotas (TX/RX), request rate limiting (token bucket), max concurrent sockets, connect/idle timeouts, and structured `NetAuditEvent` emission.
-- [ ] **P1.10** Implement HTTP/HTTPS mediation layer (request/response header inspection/stripping, URL path rules, optional host-injected auth headers so secrets never enter the sandbox).
+- [ ] **P1.10** Implement HTTP/HTTPS mediation layer (request/response header inspection/stripping, URL path rules, and scoped `ProtectedSecret` handle reconstruction / auth header injection strictly on allowlisted `(domain, path)` targets).
 - [ ] **P1.11** Comprehensive unit & mock-server tests for `potemkin-net` (allow/deny precedence, DNS rebinding rejection, quota cutoff, audit log completeness).
 
 #### Lane 1C — Wasmtime Execution Core (`potemkin-runtime`)
@@ -131,9 +131,10 @@ When executing this plan with `/teamwork`:
 - [ ] **P1.16** Integration tests executing real tiny `wasm32-wasip1` and `wasm32-wasip2` test fixtures: file I/O against `potemkin-vfs`, blocked vs allowed network calls, infinite-loop epoch kill, and OOM memory cap recovery.
 #### Lane 1D — Layered Env Profiles, Sandbox KV Store & Optional Encryption (`potemkin-vault`)
 - [ ] **P1.18** Implement `GlobalProfile` (host-level safe Potemkin config/env defaults stored independently of raw host `std::env`) + `EnvPolicy` precedence layering (synthetic Linux defaults → global Potemkin profile → per-sandbox KV/overrides → explicit cherry-picked host mappings).
-- [ ] **P1.19** Implement `SandboxVault` real KV & secret store supporting `GuestVisible` vs `HostInjectOnly` visibility scopes, atomic persistence, and `zeroize`-on-drop for key/secret material.
-- [ ] **P1.20** Implement optional at-rest container encryption (`VaultLockMode::Unlocked` default; `EncryptedPassphrase` using `Argon2id` + `XChaCha20-Poly1305` AEAD; `EncryptedKeyProvider` for caller/OS-keyring keys) covering persisted KV entries and serialized VFS snapshots/overlays—requiring unlock before mounting or reading.
-- [ ] **P1.21** Unit & tamper tests for `potemkin-vault` (wrong passphrase rejection, ciphertext tamper detection, zero plaintext leakage on disk when locked, `HostInjectOnly` never serialized into guest env maps, clean fallback when encryption is disabled).
+- [ ] **P1.19** Implement `SandboxVault` real KV & secret store supporting `GuestVisible` vs `ProtectedSecret` (opaque handles `{{POTEMKIN_SECRET:<NAME>}}` + `SecretMetadata` safe for AI prompts, boundary-only secret reconstruction for approved hosts/bridges, atomic persistence, and `zeroize`-on-drop for key/secret material).
+- [ ] **P1.20** Implement streaming `SecretRedactor` for all outbound AI/harness surfaces (`stdout`, `stderr`, `read_file`, `vfs_diff`, `ExecEvent`, error strings): scrubs every registered `ProtectedSecret` across raw, Base64, URL-encoded, hex, and JSON-escaped forms into `[REDACTED:<KEY_NAME>]` across chunk boundaries so raw secrets never reach the AI model even if echoed back by an external API.
+- [ ] **P1.21** Implement optional at-rest container encryption (`VaultLockMode::Unlocked` default; `EncryptedPassphrase` using `Argon2id` + `XChaCha20-Poly1305` AEAD; `EncryptedKeyProvider` for caller/OS-keyring keys) covering persisted KV entries and serialized VFS snapshots/overlays—requiring unlock before mounting or reading.
+- [ ] **P1.22** Unit, streaming-chunk & tamper tests for `potemkin-vault` (wrong passphrase rejection, ciphertext tamper detection, zero plaintext leakage on disk when locked, `ProtectedSecret` never serialized into guest env maps, handle reconstruction refused on unapproved hosts, and multi-chunk split-boundary redaction tests for raw/base64/URL/hex encodings).
 
 - [ ] **P1.17** **Phase 1 Gate:** All 4 lanes merged; full workspace gates green; zero host leaks and encrypted vault lock/unlock verified in integration tests.
 
@@ -213,7 +214,7 @@ When executing this plan with `/teamwork`:
   - Symlink escape (pre-existing & newly created symlinks pointing outside host mounts)
   - Resource exhaustion (CPU spin loop, memory bomb, fork/subshell bomb, pipe deadlock, huge stdout flood, disk/inode exhaustion in `MemoryMount`)
   - Network bypass (raw IP SSRF, IPv6-mapped IPv4 `::ffff:127.0.0.1`, DNS rebinding, redirect-to-localhost)
-  - Prompt-injection & bidirectional secret exfiltration (`env`, `printenv`, `/proc/self/environ`, Python `os.environ`, host-bridge env dump—asserting zero raw host env vars or `HostInjectOnly` secrets ever enter guest stdout/memory; plus host-side scan verifying locked encrypted sandbox containers contain zero plaintext KV secrets or VFS file contents on disk)
+  - Prompt-injection & bidirectional secret exfiltration (`env`, `printenv`, `/proc/self/environ`, Python `os.environ`, base64/hex/URL-encoded echo attempts, echo-server header reflection, unapproved-host handle exfiltration, host-bridge env dump—asserting zero raw host env vars or `ProtectedSecret` bytes ever escape to guest stdout or AI tool outputs, always returning `[REDACTED:<KEY_NAME>]`; plus host-side scan verifying locked encrypted sandbox containers contain zero plaintext KV secrets or VFS file contents on disk)
   - Host-bridge argument injection & env-var exfiltration
 - [ ] **P5.8** Cross-platform parity CI verification: run identical golden transcripts on **Linux, macOS, and Windows** asserting byte-for-byte identical stdout, stderr, exit codes, and VFS diffs.
 - [ ] **P5.9** **Phase 5 Gate:** All conformance suites report 0 unexpected failures, security suite passes 100%, and 3-OS CI is green.
@@ -237,7 +238,7 @@ When executing this plan with `/teamwork`:
 - [ ] **P6.6** Build ergonomic `Potemkin::builder()` facade in `crates/potemkin`: mount presets, network policy presets (`offline()`, `allow_domains(...)`), pack selection, resource profiles (`faber_audio_safe()`), and host-bridge registration.
 - [ ] **P6.7** Implement `potemkin-harness`:
   - Provider-agnostic tool definitions & JSON schemas (`bash`, `python`, `read_file`, `write_file`, `list_files`, `vfs_diff`)
-  - Structured async `ExecEvent` stream (stdout/stderr deltas, process start/exit, VFS changes, network allow/block events, bridge invocations)
+  - Structured async `ExecEvent` stream (stdout/stderr deltas, process start/exit, VFS changes, network allow/block events, bridge invocations) routed unconditionally through `potemkin-vault::SecretRedactor` before leaving the harness, plus `secret_metadata()` exposure so the AI knows available key names/handles without ever seeing raw key material
   - Session lifecycle: create, persist/snapshot VFS state, CoW diff preview, commit/discard workspace edits, clean drop/shutdown
 - [ ] **P6.8** Write `fluers` embedding guide & minimal working example (`examples/embed_minimal.rs`, `examples/faber_cow_workflow.rs`).
 - [ ] **P6.9** **Phase 6 Gate:** External integration example embeds `potemkin` with zero TUI/LLM deps, runs audio + Python + CoW diff/commit + bridged command cleanly, and passes all workspace gates.
