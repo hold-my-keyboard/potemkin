@@ -15,7 +15,7 @@ Potemkin provides an **embeddable, cross-platform faux-Linux POSIX sandbox and A
 2. **Real-time & UI host safety (Faber Studio constraint):** Guest execution never blocks host UI or real-time audio (`faberd`) threads. Every execution enforces hard Wasmtime linear memory limits, fuel/epoch preemption, stdout/stderr caps, wall-clock timeouts, and immediate cancellation.
 3. **Identical faux Linux on Windows, macOS, and Linux:** Every spun-up instance gets a normal default Linux subsystem (standard FHS tree, default user + `/home/<user>`, wide-open passwordless virtual `sudo` inside the sandbox, arbitrary host mounts at any path like `/data` or `/home/<user>/project`, and coherent synthetic `/proc`, `/sys`, `/dev`, and drive/device telemetry). Host OS quirks and real host hardware/drives never leak across boundaries.
 4. **Strict one-way crate modularity:** Core crates (`vfs`, `net`, `runtime`, `packs`, `harness`, `potemkin`) contain **zero** TUI or LLM-provider dependencies. `fluers` embeds only the layers and packs it wants.
-5. **Default-deny security:** Empty VFS except explicit mounts; deny-all network unless an explicit policy allows destinations; host bridges are strictly opt-in with path translation, arg validation, and env scrubbing.
+5. **Default-deny & prompt-injection resilient:** Empty VFS except explicit mounts; **zero host environment variable inheritance** (only clean synthetic Linux env + explicitly cherry-picked/remapped vars, with secrets injected host-side in `potemkin-net` so a prompt-injected agent can never read or exfiltrate host tokens); deny-all network unless explicitly allowed; opt-in host bridges with path translation, arg validation, and scrubbed env.
 6. **Conformance-driven Definition of Done:** Quality is measured by running upstream **POSIX/Bash**, **coreutils**, and **CPython `Lib/test`** suites directly inside Potemkin, plus adversarial sandbox-escape tests.
 
 ### Rust Engineering Standards (Mandatory for All Crates & Workers)
@@ -135,7 +135,7 @@ When executing this plan with `/teamwork`:
 **Parallelism:** `P2.1` spike first, then **2 parallel lanes** (Shell/Process engine + Host Bridge subsystem).
 
 - [ ] **P2.1** **Spike Gate:** Prototype `brush-core` (`0.6.x`) integration vs `brush-parser` + custom Potemkin evaluator. Record decision ADR in `docs/adr/001-shell-engine.md` proving zero host `std::fs`/`std::process` usage on Linux & Windows.
-- [ ] **P2.2** Implement virtual process & fd model: per-process cwd, env, umask, virtual PID/PPID, fd table (`0`, `1`, `2`, custom fds), bounded async pipes, file redirections (`<`, `>`, `>>`, `2>&1`, `<>`, heredocs `<<`, herestrings `<<<`).
+- [ ] **P2.2** Implement virtual process, environment & fd model: strict zero-host-env-inheritance (`EnvPolicy` with synthetic Linux defaults + explicit cherry-pick/remap APIs), per-process cwd, env, umask, virtual PID/PPID, fd table (`0`, `1`, `2`, custom fds), bounded async pipes, file redirections (`<`, `>`, `>>`, `2>&1`, `<>`, heredocs `<<`, herestrings `<<<`).
 - [ ] **P2.3** Implement shell execution features: pipelines (`|`, `pipefail`), logical lists (`&&`, `||`, `;`), subshells `(...)`, command substitution `$(...)`, quoting/expansion (`$VAR`, `${VAR:-default}`, globbing against `potemkin-vfs`, arithmetic `$((...))`), functions, loops (`for`, `while`, `until`), conditionals (`if`, `case`, `[[ ... ]]`, `[ ... ]`), `trap`/`exit`/`return`.
 - [ ] **P2.4** Implement core shell builtins & virtual Linux system commands:
   - Standard builtins: `cd`, `pwd`, `export`, `unset`, `local`, `set`, `shopt`, `read`, `echo`, `printf`, `test`/`[`, `true`, `false`, `which`/`type`/`command`, `umask`, `alias`, `source`/`.`, `eval`, `exec`, `shift`
@@ -204,6 +204,7 @@ When executing this plan with `/teamwork`:
   - Symlink escape (pre-existing & newly created symlinks pointing outside host mounts)
   - Resource exhaustion (CPU spin loop, memory bomb, fork/subshell bomb, pipe deadlock, huge stdout flood, disk/inode exhaustion in `MemoryMount`)
   - Network bypass (raw IP SSRF, IPv6-mapped IPv4 `::ffff:127.0.0.1`, DNS rebinding, redirect-to-localhost)
+  - Prompt-injection & secret exfiltration (`env`, `printenv`, `/proc/self/environ`, Python `os.environ`, host-bridge env dump—asserting zero host env vars or injected HTTP auth secrets ever appear in guest stdout/memory)
   - Host-bridge argument injection & env-var exfiltration
 - [ ] **P5.8** Cross-platform parity CI verification: run identical golden transcripts on **Linux, macOS, and Windows** asserting byte-for-byte identical stdout, stderr, exit codes, and VFS diffs.
 - [ ] **P5.9** **Phase 5 Gate:** All conformance suites report 0 unexpected failures, security suite passes 100%, and 3-OS CI is green.

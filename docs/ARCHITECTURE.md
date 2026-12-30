@@ -143,6 +143,14 @@ pub trait NetworkPolicy: Send + Sync {
 }
 ```
 
+#### Prompt-Injection Defense & Zero-Leak Environment Isolation
+Even if the AI agent inside Potemkin is completely prompt-injected and runs `env`, `printenv`, `cat /proc/self/environ`, or arbitrary Python inspection scripts:
+- **Zero host env inheritance by default:** `std::env::vars()` from the host process (LLM API keys, `GITHUB_TOKEN`, cloud credentials, `SSH_AUTH_SOCK`, host `PATH`/`HOME`/`USER`) is **never** passed into the sandbox or into `/proc/*/environ`.
+- **Clean synthetic Linux env:** Every instance starts with only deterministic faux-Linux defaults (`HOME=/home/<user>`, `USER=<user>`, `LOGNAME=<user>`, `SHELL=/bin/bash`, `PATH=/usr/local/bin:/usr/bin:/bin`, `TERM=xterm-256color`, `LANG=C.UTF-8`).
+- **Explicit cherry-picking & remapping:** Embedders can opt in to specific values via `.env(key, val)`, `.env_from_host(key)` (explicit allowlist), or `.env_map_from_host(host_key, guest_key)`.
+- **Secretless credential injection:** For authenticated API calls, `potemkin-net` supports host-side header injection scoped to exact allowed `(domain, path)` rules—so the agent can call an approved API without the secret ever existing in sandbox env vars or guest memory.
+- **Host-bridge scrubbing:** `HostCommandBridge` launches native tools with a scrubbed env by default (separate explicit per-bridge allowlist if needed), preventing prompt-injected args from dumping host app secrets through a bridged binary.
+
 #### Non-Negotiable Network Guardrails
 - **Default-deny:** Empty policy denies all DNS, TCP, UDP, and HTTP traffic.
 - **Post-resolution IP check:** Domain allowlists resolve DNS on the host, then re-validate every returned IP against blocked CIDR ranges (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `::1`, `fc00::/7`, `fe80::/10`, IPv4-mapped IPv6 `::ffff:*`) before connecting—defeating DNS rebinding and SSRF.
@@ -202,9 +210,11 @@ Target ergonomics for embedding into **Faber Studio** / **fluers**:
 ```rust
 let session = Potemkin::builder()
     .user("faber") // boots normal faux Linux + /home/faber + wide-open virtual sudo
+    .env("FABER_PROJECT_NAME", "track-01") // explicit cherry-picked env only (host env hidden)
+    .env_from_host("TZ")                   // optional explicit host env pass-through
     .mount_cow("/home/faber/project", &project_dir)?
     .mount_ro("/data/samples", &sample_pack_dir)?
-    .network(NetworkPolicy::offline()) // or allow_domains(["api.example.com"])
+    .network(NetworkPolicy::offline()) // or allow_domains(["api.example.com"]) with host-side auth injection
     .limits(ExecLimits::audio_safe())
     .with_pack(Pack::coreutils())
     .with_pack(Pack::python3())
