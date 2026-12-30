@@ -15,7 +15,7 @@ Potemkin provides an **embeddable, cross-platform faux-Linux POSIX sandbox and A
 2. **Real-time & UI host safety (Faber Studio constraint):** Guest execution never blocks host UI or real-time audio (`faberd`) threads. Every execution enforces hard Wasmtime linear memory limits, fuel/epoch preemption, stdout/stderr caps, wall-clock timeouts, and immediate cancellation.
 3. **Identical faux Linux on Windows, macOS, and Linux:** Every spun-up instance gets a normal default Linux subsystem (standard FHS tree, default user + `/home/<user>`, wide-open passwordless virtual `sudo` inside the sandbox, arbitrary host mounts at any path like `/data` or `/home/<user>/project`, and coherent synthetic `/proc`, `/sys`, `/dev`, and drive/device telemetry). Host OS quirks and real host hardware/drives never leak across boundaries.
 4. **Strict one-way crate modularity:** Core crates (`vfs`, `net`, `runtime`, `packs`, `harness`, `potemkin`) contain **zero** TUI or LLM-provider dependencies. `fluers` embeds only the layers and packs it wants.
-5. **Default-deny & prompt-injection resilient:** Empty VFS except explicit mounts; **zero host environment variable inheritance** (only clean synthetic Linux env + explicitly cherry-picked/remapped vars, with secrets injected host-side in `potemkin-net` so a prompt-injected agent can never read or exfiltrate host tokens); deny-all network unless explicitly allowed; opt-in host bridges with path translation, arg validation, and scrubbed env.
+5. **Bidirectional default-deny & prompt-injection resilience:** Empty VFS except explicit mounts; **zero raw host env inheritance**; tiered global Potemkin profile + per-sandbox KV/secret store (`GuestVisible` vs `HostInjectOnly` secrets); **optional at-rest AEAD encryption** (`Argon2id` + `XChaCha20-Poly1305`) so persisted sandbox files and keys stay opaque even to a rogue AI on the host until unlocked; deny-all network unless explicitly allowed; opt-in host bridges with path translation, arg validation, and scrubbed env.
 6. **Conformance-driven Definition of Done:** Quality is measured by running upstream **POSIX/Bash**, **coreutils**, and **CPython `Lib/test`** suites directly inside Potemkin, plus adversarial sandbox-escape tests.
 
 ### Rust Engineering Standards (Mandatory for All Crates & Workers)
@@ -36,24 +36,26 @@ Potemkin provides an **embeddable, cross-platform faux-Linux POSIX sandbox and A
 Each crate has strict single-responsibility boundaries so `/teamwork` workers can own crates in parallel without merge conflicts.
 
 ```text
-potemkin-tui (bin: ratatui demo + built-in AI harness)
+potemkin-tui (bin: ratatui demo + built-in AI harness + optional vault unlock)
      └──► potemkin (facade crate: clean builder API for fluers / Faber Studio)
              ├──► potemkin-harness (LLM tool schemas, streaming ExecEvents, session state)
              ├──► potemkin-packs   (Wasm pack loader, SHA-256 manifests, uutils, CPython, audio)
              └──► potemkin-runtime (Wasmtime engine, WASI bindings, shell, virtual procs, bridges)
-                     ├──► potemkin-vfs (POSIX VFS, mounts, CoW overlays, faux /home /etc /dev)
-                     └──► potemkin-net (NetworkPolicy trait, DNS/IP/HTTP mediation, caps, audit)
+                     ├──► potemkin-vfs   (POSIX VFS, mounts, CoW overlays, /proc /sys /dev)
+                     ├──► potemkin-net   (NetworkPolicy trait, DNS/IP/HTTP mediation, caps, audit)
+                     └──► potemkin-vault (global/sandbox env profiles, KV store, optional AEAD lock)
 ```
 
 | Crate | Path | Responsibility | Depends On (Internal) |
 | :--- | :--- | :--- | :--- |
-| `potemkin-vfs` | `crates/potemkin-vfs` | Virtual POSIX FS, mount table, `MemoryMount`, scoped host mounts, `CopyOnWriteMount` + diff/commit/rollback, faux `/home`, `/etc`, `/dev/*`, virtual perms/symlinks | *(none)* |
-| `potemkin-net` | `crates/potemkin-net` | `NetworkPolicy` trait, default-deny engine, domain/CIDR allow/deny, SSRF/private-IP guard, byte & rate caps, HTTP/TLS proxy hooks, audit sink | *(none)* |
-| `potemkin-runtime` | `crates/potemkin-runtime` | Wasmtime `Engine` + module cache, WASI preview1/2 host adapters wired to `vfs` & `net`, shell evaluator, virtual fd/pipe/process manager, `CommandProvider` (built-in / Wasm / `HostCommandBridge`), resource limits & cancellation | `potemkin-vfs`, `potemkin-net` |
+| `potemkin-vfs` | `crates/potemkin-vfs` | Virtual POSIX FS, mount table, `MemoryMount`, scoped host mounts, `CopyOnWriteMount` + diff/commit/rollback, `/proc`, `/sys`, `/dev`, faux `/home` & `/etc`, virtual perms/symlinks | *(none)* |
+| `potemkin-net` | `crates/potemkin-net` | `NetworkPolicy` trait, default-deny engine, domain/CIDR allow/deny, SSRF/private-IP guard, byte & rate caps, HTTP/TLS proxy & secret-injection hooks, audit sink | *(none)* |
+| `potemkin-vault` | `crates/potemkin-vault` | Global Potemkin env/config profile, per-sandbox KV & secret store (`GuestVisible` vs `HostInjectOnly`), optional at-rest AEAD container encryption (`Argon2id` + `XChaCha20-Poly1305` + `zeroize`) for unlock-to-mount sandboxes | *(none)* |
+| `potemkin-runtime` | `crates/potemkin-runtime` | Wasmtime `Engine` + module cache, WASI preview1/2 host adapters wired to `vfs` & `net`, layered env resolution via `vault`, shell evaluator, virtual fd/pipe/process manager, `CommandProvider` (built-in / Wasm / `HostCommandBridge`), resource limits & cancellation | `potemkin-vfs`, `potemkin-net`, `potemkin-vault` |
 | `potemkin-packs` | `crates/potemkin-packs` | Pack manifest format, SHA-256 verification, precompiled `.cwasm` caching, build/fetch recipes for `uutils/coreutils`, CPython 3 (`wasm32-wasip1`), optional audio/FFmpeg packs | `potemkin-vfs`, `potemkin-runtime` |
-| `potemkin-harness` | `crates/potemkin-harness` | AI-facing session & tool layer (`bash`, `python`, file ops, VFS diff/commit), JSON tool schemas, structured streaming event bus (`ExecEvent`), `fluers` integration helpers | `potemkin-vfs`, `potemkin-net`, `potemkin-runtime`, `potemkin-packs` |
-| `potemkin` | `crates/potemkin` | Thin ergonomic facade re-exporting stable builder/session API (`Potemkin::builder()...`) with feature flags (`python`, `coreutils`, `audio`, `ffmpeg`, `harness`) | `potemkin-vfs`, `potemkin-net`, `potemkin-runtime`, `potemkin-packs`, `potemkin-harness` |
-| `potemkin-tui` | `crates/potemkin-tui` | Standalone `ratatui` TUI + pluggable LLM harness dogfooding the public `potemkin` API (chat, terminal, VFS/CoW diff inspector, live network/bridge audit monitor) | `potemkin` |
+| `potemkin-harness` | `crates/potemkin-harness` | AI-facing session & tool layer (`bash`, `python`, file ops, VFS diff/commit), JSON tool schemas, structured streaming event bus (`ExecEvent`), `fluers` integration helpers | `potemkin-vfs`, `potemkin-net`, `potemkin-vault`, `potemkin-runtime`, `potemkin-packs` |
+| `potemkin` | `crates/potemkin` | Thin ergonomic facade re-exporting stable builder/session API (`Potemkin::builder()...`) with feature flags (`python`, `coreutils`, `audio`, `ffmpeg`, `vault-crypto`, `harness`) | `potemkin-vfs`, `potemkin-net`, `potemkin-vault`, `potemkin-runtime`, `potemkin-packs`, `potemkin-harness` |
+| `potemkin-tui` | `crates/potemkin-tui` | Standalone `ratatui` TUI + pluggable LLM harness dogfooding the public `potemkin` API (chat, terminal, VFS/CoW diff inspector, live network/bridge audit monitor, interactive vault unlock prompt) | `potemkin` |
 
 ---
 
@@ -86,10 +88,11 @@ When executing this plan with `/teamwork`:
 **Parallelism:** Sequential bootstrap (1 worker).
 
 - [ ] **P0.1** Initialize Cargo workspace (`Cargo.toml`, `edition = "2024"`, `resolver = "3"`, pinned workspace deps: `wasmtime`, `wasmtime-wasi`, `wasmtime-wasi-http`, `tokio`, `thiserror`, `tracing`, `serde`, `serde_json`, `ratatui`, `clap`).
-- [ ] **P0.2** Scaffold all 7 crates (`potemkin-vfs`, `potemkin-net`, `potemkin-runtime`, `potemkin-packs`, `potemkin-harness`, `potemkin`, `potemkin-tui`) with minimal public module structure and workspace lints (`clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic`, `clippy::todo`, `clippy::unimplemented` denied in lib code).
+- [ ] **P0.2** Scaffold all 8 crates (`potemkin-vfs`, `potemkin-net`, `potemkin-vault`, `potemkin-runtime`, `potemkin-packs`, `potemkin-harness`, `potemkin`, `potemkin-tui`) with minimal public module structure and workspace lints (`clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic`, `clippy::todo`, `clippy::unimplemented` denied in lib code).
 - [ ] **P0.3** Define and freeze v0.1 core trait contracts & error types:
   - `potemkin-vfs`: `VfsPath`, `OpenFlags`, `Metadata`, `FileType`, `DirEntry`, `VfsMount`, `VfsError` (mapped to POSIX `Errno`).
   - `potemkin-net`: `NetworkPolicy`, `NetRequest`, `NetDecision`, `NetLimits`, `NetAuditEvent`, `NetError`.
+  - `potemkin-vault`: `GlobalProfile`, `EnvPolicy`, `KvStore`, `SecretVisibility` (`GuestVisible` | `HostInjectOnly`), `VaultLockMode`, `VaultError`.
   - `potemkin-runtime`: `CommandProvider`, `ExecRequest`, `ExecOutput`, `ExecLimits`, `ProcessContext`, `HostCommandBridge`.
   - `potemkin-harness`: `ExecEvent`, `ToolDefinition`, `SessionConfig`.
 - [ ] **P0.4** Add `scripts/gate.sh` (runs `fmt --check`, `clippy --workspace --all-targets --all-features -- -D warnings`, `test --workspace`, `doc --workspace --no-deps`, `cargo audit`) and GitHub Actions workflow template for Linux, macOS, and Windows.
@@ -97,9 +100,9 @@ When executing this plan with `/teamwork`:
 
 ---
 
-### Phase 1 — Core Isolation Engines (VFS, Network Policy, Wasmtime Core)
-**Goal:** Rock-solid sandbox primitives—isolated POSIX VFS, default-deny host network mediation, and resource-bounded Wasmtime execution—tested independently and together.
-**Parallelism:** **3 independent `/teamwork` lanes** (zero overlapping files).
+### Phase 1 — Core Isolation Engines (VFS, Network Policy, Vault/KV, Wasmtime Core)
+**Goal:** Rock-solid sandbox primitives—isolated POSIX VFS, default-deny host network mediation, layered env/KV store with optional at-rest encryption, and resource-bounded Wasmtime execution—tested independently and together.
+**Parallelism:** **4 independent `/teamwork` lanes** (zero overlapping files).
 
 #### Lane 1A — Virtual POSIX Filesystem (`potemkin-vfs`)
 - [ ] **P1.1** Implement strict POSIX path canonicalizer (`VfsPath`): always `/`-separated, case-sensitive, `.`/`..` normalization, NUL-byte rejection, zero host-OS path separator leakage on Windows.
@@ -126,7 +129,13 @@ When executing this plan with `/teamwork`:
 - [ ] **P1.14** Implement WASI sockets & `wasi:http` host adapters routing all DNS, TCP/UDP, and HTTP traffic through `potemkin-net`, translating policy denials to clean POSIX errors (`ECONNREFUSED`/`EHOSTUNREACH`).
 - [ ] **P1.15** Implement audio-safe async runner: dedicated worker pool, epoch-ticker timeout/cancellation enforcement, bounded stdout/stderr capture + live streaming channel.
 - [ ] **P1.16** Integration tests executing real tiny `wasm32-wasip1` and `wasm32-wasip2` test fixtures: file I/O against `potemkin-vfs`, blocked vs allowed network calls, infinite-loop epoch kill, and OOM memory cap recovery.
-- [ ] **P1.17** **Phase 1 Gate:** All 3 lanes merged; full workspace gates green; zero host leaks verified in integration tests.
+#### Lane 1D — Layered Env Profiles, Sandbox KV Store & Optional Encryption (`potemkin-vault`)
+- [ ] **P1.18** Implement `GlobalProfile` (host-level safe Potemkin config/env defaults stored independently of raw host `std::env`) + `EnvPolicy` precedence layering (synthetic Linux defaults → global Potemkin profile → per-sandbox KV/overrides → explicit cherry-picked host mappings).
+- [ ] **P1.19** Implement `SandboxVault` real KV & secret store supporting `GuestVisible` vs `HostInjectOnly` visibility scopes, atomic persistence, and `zeroize`-on-drop for key/secret material.
+- [ ] **P1.20** Implement optional at-rest container encryption (`VaultLockMode::Unlocked` default; `EncryptedPassphrase` using `Argon2id` + `XChaCha20-Poly1305` AEAD; `EncryptedKeyProvider` for caller/OS-keyring keys) covering persisted KV entries and serialized VFS snapshots/overlays—requiring unlock before mounting or reading.
+- [ ] **P1.21** Unit & tamper tests for `potemkin-vault` (wrong passphrase rejection, ciphertext tamper detection, zero plaintext leakage on disk when locked, `HostInjectOnly` never serialized into guest env maps, clean fallback when encryption is disabled).
+
+- [ ] **P1.17** **Phase 1 Gate:** All 4 lanes merged; full workspace gates green; zero host leaks and encrypted vault lock/unlock verified in integration tests.
 
 ---
 
@@ -204,7 +213,7 @@ When executing this plan with `/teamwork`:
   - Symlink escape (pre-existing & newly created symlinks pointing outside host mounts)
   - Resource exhaustion (CPU spin loop, memory bomb, fork/subshell bomb, pipe deadlock, huge stdout flood, disk/inode exhaustion in `MemoryMount`)
   - Network bypass (raw IP SSRF, IPv6-mapped IPv4 `::ffff:127.0.0.1`, DNS rebinding, redirect-to-localhost)
-  - Prompt-injection & secret exfiltration (`env`, `printenv`, `/proc/self/environ`, Python `os.environ`, host-bridge env dump—asserting zero host env vars or injected HTTP auth secrets ever appear in guest stdout/memory)
+  - Prompt-injection & bidirectional secret exfiltration (`env`, `printenv`, `/proc/self/environ`, Python `os.environ`, host-bridge env dump—asserting zero raw host env vars or `HostInjectOnly` secrets ever enter guest stdout/memory; plus host-side scan verifying locked encrypted sandbox containers contain zero plaintext KV secrets or VFS file contents on disk)
   - Host-bridge argument injection & env-var exfiltration
 - [ ] **P5.8** Cross-platform parity CI verification: run identical golden transcripts on **Linux, macOS, and Windows** asserting byte-for-byte identical stdout, stderr, exit codes, and VFS diffs.
 - [ ] **P5.9** **Phase 5 Gate:** All conformance suites report 0 unexpected failures, security suite passes 100%, and 3-OS CI is green.
@@ -245,7 +254,7 @@ When executing this plan with `/teamwork`:
   - **Live Sandbox Shell Pane:** interactive faux-Linux terminal & real-time streaming command output + instant cancel (`Ctrl-C` / kill button)
   - **VFS & CoW Diff Inspector:** tree view of `/workspace`, `/home`, `/tmp` with live colorized diff of pending CoW edits and one-key commit/rollback
   - **Security & Network Audit Pane:** live feed of allowed/blocked network requests, byte counters, CPU/fuel/memory gauges, and host-bridge invocations
-- [ ] **P7.3** Add CLI flags (`potemkin-tui --workspace ./dir --cow --allow-host ... --pack coreutils,python,audio --bridge ...`) and headless scripting mode (`potemkin-tui exec ...`) for quick testing.
+- [ ] **P7.3** Add CLI flags (`potemkin-tui --workspace ./dir --cow --allow-host ... --pack coreutils,python,audio --bridge ... --vault ./sandbox.vault` with interactive masked passphrase prompt when locked) and headless scripting mode (`potemkin-tui exec ...`) for quick testing.
 - [ ] **P7.4** Visual & interactive verification: run rendered TUI across resize/scroll/key-input scenarios, capture screenshots/terminal frames, and visually inspect for layout/clipping/color/input regressions.
 - [ ] **P7.5** **Phase 7 Gate:** End-to-end live AI session executes multi-step bash + Python + audio/file workflows in `potemkin-tui`, blocks disallowed network/FS escapes visibly in the audit pane, and passes all workspace gates (`clippy`, `test`, `doc`, `audit`).
 

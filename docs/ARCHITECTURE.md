@@ -21,8 +21,9 @@ Every application embedding an AI agent (e.g., **Faber Studio** via **fluers**) 
 │ Host Application (Faber Studio / fluers / potemkin-tui)                   │
 │                                                                           │
 │  Potemkin Session (potemkin + potemkin-harness)                           │
-│   ├── Mount Policy ──────► potemkin-vfs (VirtualRoot, CoW, /dev, /etc)    │
+│   ├── Mount Policy ──────► potemkin-vfs (VirtualRoot, CoW, /proc /sys)    │
 │   ├── Net Policy ────────► potemkin-net (default-deny, SSRF, caps, audit) │
+│   ├── Env & Secrets ─────► potemkin-vault (global/sandbox KV, AEAD lock)  │
 │   ├── Tool Packs ────────► potemkin-packs (uutils, python3.wasm, audio)   │
 │   └── Opt-in Bridges ────► HostCommandBridge (/usr/bin/faber, blender)    │
 │                                                                           │
@@ -143,13 +144,42 @@ pub trait NetworkPolicy: Send + Sync {
 }
 ```
 
-#### Prompt-Injection Defense & Zero-Leak Environment Isolation
-Even if the AI agent inside Potemkin is completely prompt-injected and runs `env`, `printenv`, `cat /proc/self/environ`, or arbitrary Python inspection scripts:
-- **Zero host env inheritance by default:** `std::env::vars()` from the host process (LLM API keys, `GITHUB_TOKEN`, cloud credentials, `SSH_AUTH_SOCK`, host `PATH`/`HOME`/`USER`) is **never** passed into the sandbox or into `/proc/*/environ`.
-- **Clean synthetic Linux env:** Every instance starts with only deterministic faux-Linux defaults (`HOME=/home/<user>`, `USER=<user>`, `LOGNAME=<user>`, `SHELL=/bin/bash`, `PATH=/usr/local/bin:/usr/bin:/bin`, `TERM=xterm-256color`, `LANG=C.UTF-8`).
-- **Explicit cherry-picking & remapping:** Embedders can opt in to specific values via `.env(key, val)`, `.env_from_host(key)` (explicit allowlist), or `.env_map_from_host(host_key, guest_key)`.
-- **Secretless credential injection:** For authenticated API calls, `potemkin-net` supports host-side header injection scoped to exact allowed `(domain, path)` rules—so the agent can call an approved API without the secret ever existing in sandbox env vars or guest memory.
-- **Host-bridge scrubbing:** `HostCommandBridge` launches native tools with a scrubbed env by default (separate explicit per-bridge allowlist if needed), preventing prompt-injected args from dumping host app secrets through a bridged binary.
+#### Bidirectional Isolation: Prompt-Injection Defense & Optional At-Rest Vault Encryption (`potemkin-vault`)
+Potemkin protects **both directions** of the boundary—the host from a prompt-injected AI inside the sandbox, *and* persisted sandbox state/secrets from a rogue AI or scraper running on the host:
+
+1. **Zero raw host env inheritance:** Host `std::env::vars()` (LLM API keys, `GITHUB_TOKEN`, cloud creds, `SSH_AUTH_SOCK`, host `PATH`/`HOME`/`USER`) is **never** automatically exposed inside the sandbox or `/proc/*/environ`.
+2. **Three-tier Environment & Config Precedence (explicit, auditable):**
+   - **Layer 1 — Synthetic Linux defaults:** `HOME=/home/<user>`, `USER=<user>`, `LOGNAME=<user>`, `SHELL=/bin/bash`, `PATH=/usr/local/bin:/usr/bin:/bin`, `TERM=xterm-256color`, `LANG=C.UTF-8`.
+   - **Layer 2 — Global Potemkin profile (host user config, opt-in):** Safe shared defaults configured once for every sandbox spun up on that machine (e.g. git author, locale/TZ, preferred editor, default safe vars, shared pack/policy presets)—completely separate from raw host `std::env`.
+   - **Layer 3 — Per-sandbox overrides & cherry-picked mappings:** Instance-specific env vars stored in the sandbox's KV store or passed via builder (`.env(k, v)`, `.env_from_host(k)`, `.env_map_from_host(host_k, guest_k)`).
+3. **Built-in Sandbox KV & Secret Store (`potemkin-vault`):**
+   - Every sandbox can back its per-sandbox env vars, config values, and API credentials in a typed KV store with explicit visibility scopes:
+     - `GuestVisible` — materialized into the sandbox's environment (for safe config/non-sensitive values or explicitly granted dev keys).
+     - `HostInjectOnly` — **never** enters guest env or guest memory; resolved exclusively by `potemkin-net` to inject auth headers on exact allowed `(domain, path)` rules.
+   - All secret buffers and derived keys are wiped from memory on drop (`zeroize`).
+4. **Optional At-Rest Sandbox Encryption (Off by Default):**
+   - Ephemeral/dev sandboxes run with zero password friction by default.
+   - Persisted sandboxes (VFS snapshots/overlays + per-sandbox KV store + env/secrets) can opt into **envelope encryption** (`Argon2id` KDF + `XChaCha20-Poly1305` AEAD, unlocked via interactive passphrase, host key callback, or OS keyring).
+   - While locked, the sandbox container is opaque ciphertext on disk—so a rogue AI or untrusted process running on the host cannot mount, inspect, or harvest keys/files from the sandbox without unlocking it.
+5. **Host-bridge scrubbing:** `HostCommandBridge` launches native tools with a scrubbed env by default (separate explicit per-bridge allowlist if needed), preventing prompt-injected args from dumping host secrets through a bridged binary.
+
+```rust
+pub enum SecretVisibility {
+    /// Materialized into the guest's POSIX environment.
+    GuestVisible,
+    /// Never visible inside guest env or memory; injected only at the host HTTP boundary.
+    HostInjectOnly { allowed_hosts: Vec<String> },
+}
+
+pub enum VaultLockMode {
+    /// Default: unencrypted ephemeral or plaintext local store (zero unlock friction).
+    Unlocked,
+    /// Encrypted at rest (Argon2id + XChaCha20-Poly1305); requires unlock before mounting/reading.
+    EncryptedPassphrase,
+    /// Encrypted at rest using a caller-supplied 32-byte key / OS keyring provider.
+    EncryptedKeyProvider,
+}
+```
 
 #### Non-Negotiable Network Guardrails
 - **Default-deny:** Empty policy denies all DNS, TCP, UDP, and HTTP traffic.
@@ -210,11 +240,13 @@ Target ergonomics for embedding into **Faber Studio** / **fluers**:
 ```rust
 let session = Potemkin::builder()
     .user("faber") // boots normal faux Linux + /home/faber + wide-open virtual sudo
-    .env("FABER_PROJECT_NAME", "track-01") // explicit cherry-picked env only (host env hidden)
-    .env_from_host("TZ")                   // optional explicit host env pass-through
+    .with_global_profile(GlobalProfile::load_default()?) // optional safe host-wide Potemkin defaults
+    .with_vault(Vault::open_encrypted(&vault_path, passphrase)?) // optional at-rest encryption (off by default)
+    .env("FABER_PROJECT_NAME", "track-01") // per-sandbox override (raw host env stays hidden)
+    .env_from_host("TZ")                   // optional explicit host env cherry-pick
     .mount_cow("/home/faber/project", &project_dir)?
     .mount_ro("/data/samples", &sample_pack_dir)?
-    .network(NetworkPolicy::offline()) // or allow_domains(["api.example.com"]) with host-side auth injection
+    .network(NetworkPolicy::offline()) // or allow_domains(["api.example.com"]) with vault HostInjectOnly auth
     .limits(ExecLimits::audio_safe())
     .with_pack(Pack::coreutils())
     .with_pack(Pack::python3())

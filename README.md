@@ -16,13 +16,14 @@
 ## Planned Workspace Layout
 
 ```text
-potemkin-tui (demo TUI + built-in AI harness)
+potemkin-tui (demo TUI + built-in AI harness + optional vault unlock)
   └──► potemkin (ergonomic facade crate for Faber Studio / fluers)
         ├──► potemkin-harness  (AI tool schemas, streaming events, session API)
         ├──► potemkin-packs    (modular Wasm packs: uutils, CPython 3, audio/FFmpeg)
         └──► potemkin-runtime  (Wasmtime engine, shell, virtual procs, host bridges, limits)
-              ├──► potemkin-vfs  (POSIX VFS, mounts, CoW overlays, faux /home & /dev)
-              └──► potemkin-net  (network policy, DNS/IP/HTTP mediation, rate caps, audit)
+              ├──► potemkin-vfs   (POSIX VFS, mounts, CoW overlays, /proc /sys /dev)
+              ├──► potemkin-net   (network policy, DNS/IP/HTTP mediation, rate caps, audit)
+              └──► potemkin-vault (global/sandbox env profiles, KV store, optional at-rest encryption)
 ```
 
 ## Documentation & `/teamwork` Prep

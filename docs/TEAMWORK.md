@@ -22,17 +22,18 @@ Run one wave per phase so trait boundaries stay locked and workers never collide
 
 ### Wave 0 — Bootstrap (1 Worker, Sequential)
 - **Tasks:** `P0.1` – `P0.5`
-- **Scope:** Root `Cargo.toml`, 7 crate scaffolds, frozen v0.1 traits from [ARCHITECTURE.md](ARCHITECTURE.md), workspace panic-ban lints, `scripts/gate.sh`, CI matrix.
+- **Scope:** Root `Cargo.toml`, 8 crate scaffolds (including `potemkin-vault`), frozen v0.1 traits from [ARCHITECTURE.md](ARCHITECTURE.md), workspace panic-ban lints, `scripts/gate.sh`, CI matrix.
 - **Stop Gate:** `scripts/gate.sh` green before spawning Wave 1.
 
-### Wave 1 — Core Isolation Engines (3 Parallel Workers)
+### Wave 1 — Core Isolation Engines (4 Parallel Workers)
 | Worker Role | Owns Exclusively | Tasks |
 | :--- | :--- | :--- |
 | `vfs-engineer` | `crates/potemkin-vfs/` | `P1.1` – `P1.6` |
 | `net-engineer` | `crates/potemkin-net/` | `P1.7` – `P1.11` |
+| `vault-engineer` | `crates/potemkin-vault/` | `P1.18` – `P1.21` |
 | `runtime-engineer` | `crates/potemkin-runtime/` | `P1.12` – `P1.16` |
 
-- **Coordinator Merge (`P1.17`):** Merge all 3 branches, wire integration tests across `vfs` + `net` + `runtime`, run `scripts/gate.sh`.
+- **Coordinator Merge (`P1.17`):** Merge all 4 branches, wire integration tests across `vfs` + `net` + `vault` + `runtime`, run `scripts/gate.sh`.
 
 ### Wave 2 — Shell & Host Bridges (Spike, then 2 Parallel Workers)
 1. **Spike (`P2.1`):** 1 worker writes `docs/adr/001-shell-engine.md` proving zero host `std::fs`/`std::process` usage on Linux & Windows.
@@ -77,7 +78,7 @@ Run one wave per phase so trait boundaries stay locked and workers never collide
 ## 3. Non-Negotiable Worker Rules
 
 Include these verbatim in every worker brief:
-1. **Stay inside your crate lane:** Do not edit files outside your assigned crate or change frozen trait signatures in `potemkin-vfs`/`potemkin-net`/`potemkin-runtime` without coordinator sign-off.
+1. **Stay inside your crate lane:** Do not edit files outside your assigned crate or change frozen trait signatures in `potemkin-vfs`/`potemkin-net`/`potemkin-vault`/`potemkin-runtime` without coordinator sign-off.
 2. **Zero panics in library `src/`:** Never use `.unwrap()`, `.expect()`, `panic!()`, `todo!()`, or `unimplemented!()` outside `#[cfg(test)]`, `tests/`, `examples/`, or `benches/`.
 3. **Minimal visibility:** Keep items private or `pub(crate)` unless part of the documented public contract.
 4. **Strict `unsafe` discipline:** Avoid `unsafe`; any required `unsafe` block or `unsafe impl` must have a complete adjacent `// SAFETY:` proof.
