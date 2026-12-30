@@ -87,17 +87,28 @@ pub trait VfsMount: Send + Sync {
 }
 ```
 
-#### Standard Faux Linux Root Layout
+#### Standard Faux Linux Root Layout & Arbitrary Host Mounts
+Every Potemkin instance boots with a complete, normal-looking default Linux userland, default user, and home directory—while allowing the embedder to mount host directories at **any** virtual path (e.g. `/data`, `/workspace`, `/home/<user>/project`, `/mnt/samples`) as `ReadOnly`, `ReadWrite`, or `CopyOnWriteMount`.
+
 | Virtual Path | Default Backing | Purpose |
 | :--- | :--- | :--- |
-| `/` | `MemoryMount` (read-only root skeleton) | Standard FHS directory hierarchy |
-| `/bin`, `/usr/bin` | Pack-populated virtual executables + bridge stubs | `bash`, `sh`, `python3`, `uutils`, opt-in bridges |
+| `/` | `MemoryMount` (FHS root skeleton) | Standard Linux FHS (`/bin`, `/usr`, `/etc`, `/var`, `/opt`, `/mnt`, `/root`, `/home`, `/tmp`) |
+| `/bin`, `/usr/bin` | Pack-populated virtual executables + bridge stubs | `bash`, `sh`, `sudo`, `python3`, `uutils`, opt-in host bridges |
 | `/usr/lib/python3.x` | Read-only pack overlay | CPython stdlib |
-| `/etc` | Synthetic read-only `MemoryMount` | `passwd`, `group`, `hosts`, `resolv.conf`, `os-release` |
-| `/dev` | Synthetic char devices | `/dev/null`, `/dev/zero`, `/dev/urandom` |
-| `/tmp` | Bounded `MemoryMount` (size & inode quota) | Ephemeral scratch space |
-| `/home/<user>` | Bounded `MemoryMount` (default `/home/agent`) | Faux user home, `.bashrc`, `.local` |
-| `/workspace` | Embedder mount (`ReadOnly`, `ReadWrite`, or `CopyOnWriteMount`) | Project files (e.g. active Faber Studio project) |
+| `/etc` | Synthetic `MemoryMount` (writable inside sandbox) | `os-release`, `hostname`, `passwd`, `group`, `sudoers`, `hosts`, `resolv.conf`, `mtab` |
+| `/proc` | **Dynamic `ProcFsMount`** | Live synthetic `/proc/mounts`, `/proc/meminfo`, `/proc/cpuinfo`, `/proc/uptime`, `/proc/version`, `/proc/self/{cwd,cmdline,exe,fd}`, `/proc/<pid>/*` |
+| `/sys` | **Dynamic `SysFsMount`** | Minimal synthetic `/sys/block/*`, `/sys/class/*`, `/sys/devices/system/cpu/*` for device/drive enumeration |
+| `/dev` | **Dynamic `DevFsMount`** | `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/random`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/*`, `/dev/tty`, virtual block device stubs matching mounted drives |
+| `/tmp`, `/var/tmp` | Bounded `MemoryMount` (size & inode quota) | Ephemeral scratch space |
+| `/home/<user>` | Bounded `MemoryMount` (default `/home/user` or custom) | Normal Linux home (`.bashrc`, `.profile`, `.local`, `.config`, `.cache`) |
+| *Custom host mounts* | `ReadOnly`, `ReadWrite`, or `CopyOnWriteMount` | Mounted anywhere the host chooses (`/data`, `/workspace`, `/home/<user>/project`, etc.) |
+
+#### Coherent Synthetic Linux Probes ("Fake Normal Shit" Consistently)
+Coreutils, Python libraries, and shell scripts routinely inspect drives, memory, CPUs, devices, and privileges. Potemkin exposes a **single consistent synthetic hardware/OS model** across `/proc`, `/sys`, `/dev`, and CLI tools—never leaking real host drives, host RAM, host usernames, or host interfaces:
+- **Drives & mounts (`df`, `mount`, `findmnt`, `lsblk`, `/proc/mounts`, `/sys/block/*`):** Dynamically derived from Potemkin's actual mount table (`potemkin-rootfs` on `/`, `tmpfs` on `/tmp`, virtual `virtblk*` / `hostfs` entries for `/data` or `/home/<user>/project`) with accurate quota/usage stats (`statvfs`).
+- **Memory & CPU (`free`, `nproc`, `lscpu`, `/proc/meminfo`, `/proc/cpuinfo`):** Reflects the sandbox's configured `ExecLimits` (e.g., configured memory ceiling and virtual CPU count), so tools auto-tune safely without assuming host RAM/cores.
+- **Processes (`ps`, `uptime`, `/proc/<pid>/*`, `/proc/self/*`):** Reflects Potemkin's live virtual process table.
+- **Passwordless virtual `sudo` / `su` / `id`:** Inside the sandbox, nothing is dangerous to the host—so `sudo` is wide open by default (`NOPASSWD: ALL` in `/etc/sudoers`), elevating the command to virtual `uid=0`/`gid=0` seamlessly so scripts calling `sudo ...` never stall on prompts or EACCES inside the faux root. **Hard host boundaries still hold unconditionally:** virtual `uid=0` can never write to a `ReadOnly` host mount (`EROFS`), bypass `potemkin-net` policy, escape mount boundaries, or override `ExecLimits`.
 
 #### Copy-on-Write (`CopyOnWriteMount`) Workflow for Faber Studio
 1. Host mounts a live project directory under `/workspace` wrapped in `CopyOnWriteMount`.
@@ -190,9 +201,9 @@ Target ergonomics for embedding into **Faber Studio** / **fluers**:
 
 ```rust
 let session = Potemkin::builder()
-    .user("faber")
-    .mount_cow("/workspace", &project_dir)?
-    .mount_ro("/samples", &sample_pack_dir)?
+    .user("faber") // boots normal faux Linux + /home/faber + wide-open virtual sudo
+    .mount_cow("/home/faber/project", &project_dir)?
+    .mount_ro("/data/samples", &sample_pack_dir)?
     .network(NetworkPolicy::offline()) // or allow_domains(["api.example.com"])
     .limits(ExecLimits::audio_safe())
     .with_pack(Pack::coreutils())
