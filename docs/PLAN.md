@@ -1,7 +1,8 @@
 # Potemkin — Architecture & Phased Implementation Plan
 
 > **Canonical living plan & progress checklist.** Prepared for multi-agent `/teamwork` execution.
-> Update checkboxes in this document as tasks pass verification gates.
+> Companion docs: [ARCHITECTURE.md](ARCHITECTURE.md) (Rust trait contracts & embedder API) · [TEAMWORK.md](TEAMWORK.md) (wave schedule & worker briefs).
+> Update checkboxes in this document only after all verification gates pass on `main`.
 
 ---
 

@@ -25,6 +25,11 @@ potemkin-tui (demo TUI + built-in AI harness)
               └──► potemkin-net  (network policy, DNS/IP/HTTP mediation, rate caps, audit)
 ```
 
-## Roadmap & Progress
+## Documentation & `/teamwork` Prep
 
-See [docs/PLAN.md](docs/PLAN.md) for the full architecture specification, parallel `/teamwork` lane breakdown, conformance gates, and living progress checklist.
+- **[docs/PLAN.md](docs/PLAN.md)** — Phased implementation roadmap (`P0.1`–`P7.5`), conformance gates, risk register, and the canonical living progress checklist.
+- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — Concrete Rust trait contracts (`VfsMount`, `NetworkPolicy`, `CommandProvider`, `HostCommandBridge`), faux-Linux layout, CoW workflow, Python bridges, and target `fluers` / Faber Studio embedder API.
+- **[docs/TEAMWORK.md](docs/TEAMWORK.md)** — Wave-by-wave `/teamwork` kickoff playbook, non-overlapping crate ownership lanes, and mandatory Rust quality gates.
+
+### Resuming Later
+Open this repo, start `/teamwork`, and point the coordinator at `docs/TEAMWORK.md`, `docs/ARCHITECTURE.md`, and `docs/PLAN.md` starting from the first unchecked phase (`Phase 0`).
