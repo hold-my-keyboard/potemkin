@@ -116,7 +116,7 @@ fn shared_registry_base() -> Option<SharedRegistryBase> {
             )
             .ok()?;
             let reg = Arc::new(CommandRegistry::new());
-            for pack_id in ["coreutils", "text"] {
+            for pack_id in ["bash", "coreutils", "text"] {
                 let pdir = dist.join(pack_id);
                 if pdir.join("manifest.json").exists() {
                     let bytes = std::fs::read(pdir.join("manifest.json")).ok()?;
@@ -124,6 +124,7 @@ fn shared_registry_base() -> Option<SharedRegistryBase> {
                     let _ = loader.load_from_dir(&pdir, &manifest, &engine, &dummy_vfs, &reg);
                 }
             }
+            potemkin_runtime::register_chmod_command(&reg);
             Some(Arc::new((engine, reg)))
         })
         .clone()
@@ -187,7 +188,9 @@ async fn gnu_bash_upstream_conformance_suite() {
         };
         let telemetry = Arc::new(RuntimeTelemetryProvider::new(&limits));
         let vfs = Arc::new(VirtualRoot::faux_linux("user", telemetry.clone()).unwrap());
-        let _ = vfs.mount(VfsPath::new("/tmp").unwrap(), Arc::new(MemoryMount::new()));
+        let tmp_mem = Arc::new(MemoryMount::unbounded_with_type("tmpfs"));
+        let _ = tmp_mem.set_mode(&VfsPath::root(), 0o1777);
+        let _ = vfs.mount(VfsPath::new("/tmp").unwrap(), tmp_mem);
         let tests_mount = HostMount::open_path(&tests_dir, HostMountMode::ReadOnly).unwrap();
         let _ = vfs.mount(VfsPath::new("/tests").unwrap(), Arc::new(tests_mount));
 
@@ -196,10 +199,33 @@ async fn gnu_bash_upstream_conformance_suite() {
                 let bin_fs = Arc::new(MemoryMount::new());
                 for name in b.1.list_providers() {
                     if let Ok(p) = VfsPath::new(&format!("/{name}")) {
-                        let _ = bin_fs.symlink(&format!("/usr/bin/{name}"), &p);
+                        let _ = bin_fs.open(
+                            &p,
+                            potemkin_vfs::OpenFlags {
+                                write: true,
+                                create: true,
+                                mode: 0o755,
+                                ..Default::default()
+                            },
+                        );
                     }
                 }
                 let _ = vfs.mount(VfsPath::new("/usr/bin").unwrap(), bin_fs);
+                let root_ctx = potemkin_vfs::ProcessContextInfo {
+                    pid: 1,
+                    uid: 0,
+                    gid: 0,
+                    umask: 0,
+                    cwd: VfsPath::root(),
+                    open_fds: Vec::new(),
+                };
+                for sh in ["/bin/bash", "/bin/sh"] {
+                    let _ = vfs.symlink_with_ctx(
+                        &root_ctx,
+                        "/usr/bin/bash",
+                        &VfsPath::new(sh).unwrap(),
+                    );
+                }
                 Arc::clone(&b.1)
             }
             None => Arc::new(CommandRegistry::new()),
@@ -211,8 +237,7 @@ async fn gnu_bash_upstream_conformance_suite() {
         env.insert("THIS_SH".to_owned(), "/bin/bash".to_owned());
         env.insert("LC_ALL".to_owned(), "C".to_owned());
 
-        let shell = ShellEngine::with_registry(reg).with_telemetry(telemetry);
-        let ctx = ProcessContext {
+        let mut ctx = ProcessContext {
             pid: 1,
             ppid: 0,
             uid: 1000,
@@ -231,7 +256,74 @@ async fn gnu_bash_upstream_conformance_suite() {
             cancel: CancellationToken::new(),
         };
 
-        match shell.eval(&ctx, &script).await {
+        let force_host = std::env::var("POTEMKIN_SHELL_ENGINE").as_deref() == Ok("host");
+        let eval_res = if !force_host && let Some(bash_provider) = reg.resolve_provider("bash") {
+            let started_suite = Instant::now();
+            let (out_tx, out_rx) = potemkin_runtime::bounded_pipe(64);
+            let (err_tx, err_rx) = potemkin_runtime::bounded_pipe(64);
+            ctx.fd_table.set(0, potemkin_runtime::VirtualFd::DevNull);
+            ctx.fd_table
+                .set(1, potemkin_runtime::VirtualFd::PipeWriter(out_tx));
+            ctx.fd_table
+                .set(2, potemkin_runtime::VirtualFd::PipeWriter(err_tx));
+            ctx.args = vec!["-c".to_owned(), script.clone()];
+            let out_task = tokio::spawn(async move {
+                let mut buf = Vec::new();
+                while let Some(c) = out_rx.read().await {
+                    buf.extend_from_slice(&c);
+                }
+                buf
+            });
+            let err_task = tokio::spawn(async move {
+                let mut buf = Vec::new();
+                while let Some(c) = err_rx.read().await {
+                    buf.extend_from_slice(&c);
+                }
+                buf
+            });
+            let timeout_dur = ctx.limits.wall_timeout;
+            let cancel = ctx.cancel.clone();
+            let res = tokio::select! {
+                _ = cancel.cancelled() => Err(potemkin_runtime::RuntimeError::Cancelled),
+                _ = async {
+                    match timeout_dur {
+                        Some(d) => tokio::time::sleep(d).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
+                    cancel.cancel();
+                    Err(potemkin_runtime::RuntimeError::Timeout)
+                }
+                r = potemkin_runtime::python_bridge::with_active_registry(
+                    reg,
+                    bash_provider.execute(ctx),
+                ) => r,
+            };
+            let stdout = if res.is_ok() {
+                out_task.await.unwrap_or_default()
+            } else {
+                out_task.abort();
+                Vec::new()
+            };
+            let stderr = if res.is_ok() {
+                err_task.await.unwrap_or_default()
+            } else {
+                err_task.abort();
+                Vec::new()
+            };
+            res.map(|status| potemkin_runtime::ExecOutput {
+                status,
+                stdout,
+                stderr,
+                truncated: false,
+                duration: started_suite.elapsed(),
+            })
+        } else {
+            let shell = ShellEngine::with_registry(reg).with_telemetry(telemetry);
+            shell.eval(&ctx, &script).await
+        };
+
+        match eval_res {
             Ok(out) => {
                 let actual = String::from_utf8_lossy(&out.stdout).into_owned();
                 let diff = first_line_diff(&right, &actual);

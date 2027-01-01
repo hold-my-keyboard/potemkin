@@ -19,7 +19,8 @@ const chkMicAllow = document.getElementById("chk-mic-allow");
 const wasmUpload = document.getElementById("wasm-upload");
 
 const audioPlayer = new WebAudioPlayer();
-const wasiTools = new Map(); // cmdName -> Uint8Array
+const wasiTools = new Map(); // cmdName -> WebAssembly.Module
+let bashModule = null;
 let sandbox = null;
 let currentVfsDir = "/workspace";
 const history = [];
@@ -107,37 +108,57 @@ async function runCommand(raw) {
   historyIdx = history.length;
   appendLine("line-cmd", `${elPrompt.textContent} ${cmd}`);
 
-  const rawRes = sandbox.exec(cmd);
-  let res;
-  try {
-    res = JSON.parse(rawRes);
-  } catch (err) {
-    appendLine("line-err", `Internal error: ${err}`);
-    return;
-  }
-
-  if (res.stdout === "\x1b[2J\x1b[H") {
-    elOut.innerHTML = "";
-  } else if (res.stdout) {
-    appendLine("line-out", res.stdout.replace(/\n$/, ""));
-  }
-  if (res.stderr) {
-    appendLine("line-err", res.stderr.replace(/\n$/, ""));
-  }
-
-  if (res.delegated) {
-    const { cmd: dcmd, args, stdin } = res.delegated;
-    const modBytes = wasiTools.get(dcmd);
-    if (modBytes) {
+  if (bashModule) {
+    if (cmd === "clear") {
+      elOut.innerHTML = "";
+    } else {
       try {
-        const wres = await runWasiP1Module(modBytes, [dcmd, ...args], stdin, sandbox);
+        const wres = await runWasiP1Module(
+          bashModule,
+          ["/bin/bash", "-c", cmd],
+          "",
+          sandbox,
+          wasiTools,
+        );
         if (wres.stdout) appendLine("line-out", wres.stdout.replace(/\n$/, ""));
         if (wres.stderr) appendLine("line-err", wres.stderr.replace(/\n$/, ""));
       } catch (err) {
-        appendLine("line-err", `${dcmd}: WASI error: ${err}`);
+        appendLine("line-err", `bash.wasm error: ${err}`);
       }
-    } else {
-      appendLine("line-err", `bash: ${dcmd}: command not found (load a WASI .wasm pack to enable)`);
+    }
+  } else {
+    const rawRes = sandbox.exec(cmd);
+    let res;
+    try {
+      res = JSON.parse(rawRes);
+    } catch (err) {
+      appendLine("line-err", `Internal error: ${err}`);
+      return;
+    }
+
+    if (res.stdout === "\x1b[2J\x1b[H") {
+      elOut.innerHTML = "";
+    } else if (res.stdout) {
+      appendLine("line-out", res.stdout.replace(/\n$/, ""));
+    }
+    if (res.stderr) {
+      appendLine("line-err", res.stderr.replace(/\n$/, ""));
+    }
+
+    if (res.delegated) {
+      const { cmd: dcmd, args, stdin } = res.delegated;
+      const mod = wasiTools.get(dcmd);
+      if (mod) {
+        try {
+          const wres = await runWasiP1Module(mod, [dcmd, ...args], stdin, sandbox, wasiTools);
+          if (wres.stdout) appendLine("line-out", wres.stdout.replace(/\n$/, ""));
+          if (wres.stderr) appendLine("line-err", wres.stderr.replace(/\n$/, ""));
+        } catch (err) {
+          appendLine("line-err", `${dcmd}: WASI error: ${err}`);
+        }
+      } else {
+        appendLine("line-err", `bash: ${dcmd}: command not found (load a WASI .wasm pack to enable)`);
+      }
     }
   }
 
@@ -157,28 +178,62 @@ async function boot() {
     await init();
     sandbox = new PotemkinWeb("user");
     window.__potemkin = sandbox;
-    elStatus.textContent = "ready";
-    elStatus.className = "pill pill-ok";
-    appendLine(
-      "line-sys",
-      "Potemkin Faux Linux ready inside WebAssembly. Try clicking a quick command or typing below.",
-    );
-    updatePrompt();
-    refreshVfs("/workspace");
-    previewFile("/workspace/README.txt");
 
-    // Probe optional local WASI pack served by web/serve.mjs.
+    // Probe optional local WASI packs served by web/serve.mjs.
+    try {
+      const br = await fetch("/packs/bash/bash.wasm");
+      if (br.ok) {
+        bashModule = await WebAssembly.compile(await br.arrayBuffer());
+      }
+    } catch {
+      // Optional bash.wasm not served; fallback shell remains active.
+    }
+
     for (const [cmdName, url] of [["jq", "/packs/text/jaq.wasm"]]) {
       try {
         const r = await fetch(url);
         if (r.ok) {
-          wasiTools.set(cmdName, new Uint8Array(await r.arrayBuffer()));
-          elLoadedTools.textContent = `Loaded WASI tools: ${Array.from(wasiTools.keys()).join(", ")}`;
+          wasiTools.set(cmdName, await WebAssembly.compile(await r.arrayBuffer()));
         }
       } catch {
         // Optional pack not served.
       }
     }
+
+    const toolList = [];
+    if (bashModule) toolList.push("bash");
+    for (const name of wasiTools.keys()) toolList.push(name);
+    elLoadedTools.textContent = toolList.length
+      ? `Loaded WASI tools: ${toolList.join(", ")}`
+      : "Loaded WASI tools: none";
+
+    // Seed `/usr/bin/*` stubs so `bash.wasm` resolves browser built-ins and loaded WASI tools
+    // through PATH and dispatches them via `potemkin_proc.host_spawn`.
+    const seedCmds = [
+      "uname", "cat", "ls", "cp", "mv", "rm", "rmdir", "mkdir", "touch",
+      "ln", "readlink", "stat", "head", "tail", "wc", "grep", "sort", "uniq",
+      "basename", "dirname", "aplay", "play", "speaker-test", "arecord",
+      ...wasiTools.keys(),
+    ];
+    for (const cmdName of seedCmds) {
+      try {
+        sandbox.register_bin_stub(cmdName);
+      } catch {
+        // ignore if already present or read-only
+      }
+    }
+
+    elStatus.textContent = bashModule ? "ready (bash.wasm)" : "ready";
+    elStatus.className = "pill pill-ok";
+    appendLine(
+      "line-sys",
+      bashModule
+        ? "Potemkin Faux Linux ready with real bash.wasm (Brush) running inside WebAssembly."
+        : "Potemkin Faux Linux ready inside WebAssembly. Try clicking a quick command or typing below.",
+    );
+    updatePrompt();
+    refreshVfs("/workspace");
+    previewFile("/workspace/README.txt");
   } catch (err) {
     elStatus.textContent = "failed";
     appendLine("line-err", `Failed to boot PotemkinWeb: ${err}`);
@@ -260,10 +315,20 @@ wasmUpload.addEventListener("change", async () => {
   const file = wasmUpload.files?.[0];
   if (!file) return;
   const name = file.name.replace(/\.wasm$/i, "");
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  wasiTools.set(name, bytes);
-  elLoadedTools.textContent = `Loaded WASI tools: ${Array.from(wasiTools.keys()).join(", ")}`;
-  appendLine("line-sys", `Loaded WASI Preview 1 tool '${name}' (${bytes.length} bytes).`);
+  const mod = await WebAssembly.compile(await file.arrayBuffer());
+  wasiTools.set(name, mod);
+  if (sandbox) {
+    try {
+      sandbox.register_bin_stub(name);
+    } catch {
+      // ignore
+    }
+  }
+  const toolList = [];
+  if (bashModule) toolList.push("bash");
+  for (const k of wasiTools.keys()) toolList.push(k);
+  elLoadedTools.textContent = `Loaded WASI tools: ${toolList.join(", ")}`;
+  appendLine("line-sys", `Loaded WASI Preview 1 tool '${name}' (${file.size} bytes).`);
 });
 
 boot();

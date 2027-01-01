@@ -40,6 +40,10 @@ struct SpawnRequest {
     stdin_b64: String,
     #[serde(default)]
     timeout_ms: Option<u64>,
+    #[serde(default)]
+    uid: Option<u32>,
+    #[serde(default)]
+    gid: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -246,8 +250,8 @@ async fn execute_spawn(
     let mut child_ctx = ProcessContext {
         pid: child_pid,
         ppid: bridge.pid,
-        uid: bridge.uid,
-        gid: bridge.gid,
+        uid: req.uid.unwrap_or(bridge.uid),
+        gid: req.gid.unwrap_or(bridge.gid),
         umask: bridge.umask,
         cwd: child_cwd.clone(),
         env: child_env,
@@ -268,8 +272,13 @@ async fn execute_spawn(
         .or_else(current_active_registry)
         .unwrap_or_else(|| Arc::new(crate::CommandRegistry::new()));
 
-    // Check explicit shell invocation (`/bin/sh`, `/bin/bash`, `sh`, `bash`)
-    if let Some(shell_script) = extract_shell_invocation(&req.program, &req.args, &child_ctx) {
+    // Check explicit shell invocation (`/bin/sh`, `/bin/bash`, `sh`, `bash`).
+    // If a Wasm `bash` provider (`bash.wasm`) is registered, let normal resolution run it inside
+    // Wasmtime instead of falling back to the host-side `ShellEngine`.
+    let has_wasm_bash = registry.resolve_provider("bash").is_some();
+    if !has_wasm_bash
+        && let Some(shell_script) = extract_shell_invocation(&req.program, &req.args, &child_ctx)
+    {
         let mut engine = ShellEngine::with_registry(registry);
         if let Some(tel) = &bridge.telemetry {
             engine = engine.with_telemetry(Arc::clone(tel));

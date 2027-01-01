@@ -25,6 +25,7 @@ pub use audio_cmd::register_audio_commands;
 pub use bridge::{HostBridgePolicy, HostCommandBridge};
 pub use proc::{CancellationToken, FdTable, PipeReader, PipeWriter, VirtualFd, bounded_pipe};
 pub use registry::CommandRegistry;
+pub use shell::builtins::register_chmod_command;
 pub use wasm::{
     OutputChannel, OutputDeltaCallback, RuntimeTelemetryProvider, WasmCommandProvider, WasmEngine,
     WasmFormat, WasmRunner, detect_wasm_format,

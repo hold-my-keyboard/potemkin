@@ -3503,3 +3503,170 @@ fn apply_chmod_spec(current: u32, spec: &str) -> Result<u32, String> {
     }
     Ok(mode)
 }
+
+/// Register a virtual `chmod` [`crate::CommandProvider`] in `registry` so Wasm guests (such as
+/// `bash.wasm`) can update real `VirtualRoot` permission bits even though WASI p1 lacks `chmod`.
+pub fn register_chmod_command(registry: &crate::CommandRegistry) {
+    registry.register_provider(Arc::new(ChmodCommandProvider));
+}
+
+struct ChmodCommandProvider;
+
+#[async_trait::async_trait]
+impl crate::CommandProvider for ChmodCommandProvider {
+    fn name(&self) -> &str {
+        "chmod"
+    }
+
+    async fn execute(&self, ctx: crate::ProcessContext) -> Result<crate::ExitStatus, RuntimeError> {
+        let mut recursive = false;
+        let mut verbose = false;
+        let mut changes_only = false;
+        let mut mode_str: Option<&str> = None;
+        let mut paths: Vec<&str> = Vec::new();
+        let mut after_dd = false;
+
+        for a in &ctx.args {
+            if !after_dd && a == "--" {
+                after_dd = true;
+                continue;
+            }
+            if !after_dd && mode_str.is_none() {
+                if a == "-R" || a == "--recursive" {
+                    recursive = true;
+                    continue;
+                }
+                if a == "-v" || a == "--verbose" {
+                    verbose = true;
+                    continue;
+                }
+                if a == "-c" || a == "--changes" {
+                    changes_only = true;
+                    continue;
+                }
+            }
+            if mode_str.is_none() {
+                if !after_dd && a.starts_with('-') && a.len() > 1 && !is_symbolic_mode(a) {
+                    if a.contains('R') {
+                        recursive = true;
+                    }
+                    if a.contains('v') {
+                        verbose = true;
+                    }
+                    if a.contains('c') {
+                        changes_only = true;
+                    }
+                    continue;
+                }
+                mode_str = Some(a.as_str());
+            } else {
+                paths.push(a.as_str());
+            }
+        }
+
+        let Some(mode_spec) = mode_str else {
+            if let Some(fd) = ctx.fd_table.get(2) {
+                let _ = write_fd_all(fd, b"chmod: missing operand\n").await;
+            }
+            return Ok(crate::ExitStatus(1));
+        };
+        if paths.is_empty() {
+            if let Some(fd) = ctx.fd_table.get(2) {
+                let msg = format!("chmod: missing operand after '{mode_spec}'\n");
+                let _ = write_fd_all(fd, msg.as_bytes()).await;
+            }
+            return Ok(crate::ExitStatus(1));
+        }
+
+        let proc_info = potemkin_vfs::ProcessContextInfo {
+            pid: ctx.pid,
+            uid: ctx.uid,
+            gid: ctx.gid,
+            umask: ctx.umask,
+            cwd: ctx.cwd.clone(),
+            open_fds: Vec::new(),
+        };
+        let mut exit_code = 0;
+        let mut reports = Vec::new();
+        for raw in paths {
+            let path = match resolve_vfs_path(&ctx.cwd, raw) {
+                Ok(p) => p,
+                Err(e) => {
+                    if let Some(fd) = ctx.fd_table.get(2) {
+                        let _ = write_fd_all(fd, format!("chmod: {raw}: {e}\n").as_bytes()).await;
+                    }
+                    exit_code = 1;
+                    continue;
+                }
+            };
+            if let Err(msg) = chmod_path_vfs(
+                &ctx.vfs,
+                &proc_info,
+                &path,
+                mode_spec,
+                recursive,
+                verbose,
+                changes_only,
+                &mut reports,
+            ) {
+                if let Some(fd) = ctx.fd_table.get(2) {
+                    let _ = write_fd_all(fd, format!("chmod: {msg}\n").as_bytes()).await;
+                }
+                exit_code = 1;
+            }
+        }
+        if let Some(fd) = ctx.fd_table.get(1) {
+            for line in reports {
+                let _ = write_fd_all(fd, line.as_bytes()).await;
+            }
+        }
+        Ok(crate::ExitStatus(exit_code))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn chmod_path_vfs(
+    vfs: &potemkin_vfs::VirtualRoot,
+    proc_info: &potemkin_vfs::ProcessContextInfo,
+    path: &VfsPath,
+    spec: &str,
+    recursive: bool,
+    verbose: bool,
+    changes_only: bool,
+    reports: &mut Vec<String>,
+) -> Result<(), String> {
+    let meta = vfs
+        .stat_with_ctx(proc_info, path, true)
+        .map_err(|e| format!("cannot access '{path}': {e}"))?;
+    let old_mode = meta.mode & 0o7777;
+    let new_mode = apply_chmod_spec(old_mode, spec)?;
+    vfs.set_mode_with_ctx(proc_info, path, new_mode)
+        .map_err(|e| format!("changing permissions of '{path}': {e}"))?;
+    if verbose || (changes_only && new_mode != old_mode) {
+        if new_mode != old_mode {
+            reports.push(format!("mode of '{path}' changed to {new_mode:04o}\n"));
+        } else if verbose {
+            reports.push(format!("mode of '{path}' retained as {new_mode:04o}\n"));
+        }
+    }
+    if recursive && meta.file_type == FileType::Dir {
+        let entries = vfs
+            .read_dir_with_ctx(proc_info, path)
+            .map_err(|e| format!("cannot read directory '{path}': {e}"))?;
+        for entry in entries {
+            if let Ok(child) = path.join(&entry.name) {
+                chmod_path_vfs(
+                    vfs,
+                    proc_info,
+                    &child,
+                    spec,
+                    true,
+                    verbose,
+                    changes_only,
+                    reports,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}

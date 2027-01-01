@@ -23,7 +23,7 @@ use potemkin_runtime::{
     CancellationToken, CommandRegistry, ExecLimits, ExecOutput, FdTable, HostCommandBridge,
     OutputChannel, OutputDeltaCallback, ProcessContext, RuntimeError, RuntimeEvent,
     RuntimeEventSink, RuntimeTelemetryProvider, VirtualFd, WasmEngine, bounded_pipe,
-    register_audio_commands,
+    register_audio_commands, register_chmod_command,
 };
 use potemkin_vault::{EnvPolicy, SandboxVault, SecretMetadata, SecretRedactor, VaultError};
 use potemkin_vfs::{
@@ -479,6 +479,20 @@ impl HarnessSession {
 
         for (name, bridge) in &config.host_bridges {
             registry.register_bridge(name.clone(), Arc::clone(bridge));
+            if let Ok(stub_path) = usr_bin.join(name)
+                && vfs.stat_with_ctx(&root_ctx, &stub_path, false).is_err()
+            {
+                let _ = vfs.open_with_ctx(
+                    &root_ctx,
+                    &stub_path,
+                    OpenFlags {
+                        write: true,
+                        create: true,
+                        mode: 0o755,
+                        ..Default::default()
+                    },
+                );
+            }
         }
 
         let mut loader = match &effective_cache_dir {
@@ -502,6 +516,22 @@ impl HarnessSession {
                 ))
             })?;
             loader.load_from_dir(&pack_dir, manifest, &engine, &vfs, &registry)?;
+        }
+
+        // Register virtual chmod AFTER packs so real VirtualRoot mode changes win over WASI p1
+        // uutils chmod (which lacks a POSIX chmod syscall).
+        register_chmod_command(&registry);
+
+        // Ensure `/bin/bash` and `/bin/sh` stubs exist when the Wasm `bash` pack is loaded.
+        if registry.resolve_provider("bash").is_some() {
+            let bin_dir = VfsPath::new("/bin")?;
+            ensure_vfs_dir_if_writable(&vfs, &root_ctx, &bin_dir)?;
+            for sh_name in ["bash", "sh"] {
+                let p = bin_dir.join(sh_name)?;
+                if vfs.stat_with_ctx(&root_ctx, &p, false).is_err() {
+                    let _ = vfs.symlink_with_ctx(&root_ctx, "/usr/bin/bash", &p);
+                }
+            }
         }
 
         let workspace_path = VfsPath::new("/workspace")?;
@@ -619,6 +649,18 @@ impl HarnessSession {
     }
 
     pub async fn exec_bash(&self, script: &str) -> Result<ExecOutput, HarnessError> {
+        // When `bash.wasm` is loaded into the registry, execute the shell itself inside Wasmtime.
+        if let Some(bash_provider) = self.registry.resolve_provider("bash") {
+            return self
+                .exec_provider_with_args(
+                    bash_provider,
+                    "/bin/bash",
+                    vec![String::from("-c"), script.to_owned()],
+                    false,
+                )
+                .await;
+        }
+
         let redactor = refresh_redactor(&self.config.vault, &self.fallback_redactor)?;
 
         if self.shut_down.load(Ordering::SeqCst) {
@@ -729,10 +771,36 @@ impl HarnessSession {
             return Err(redacted);
         };
 
+        self.exec_provider_with_args(
+            provider,
+            "python3",
+            vec![String::from("-c"), code.to_owned()],
+            true,
+        )
+        .await
+    }
+
+    async fn exec_provider_with_args(
+        &self,
+        provider: Arc<dyn potemkin_runtime::CommandProvider>,
+        argv0: &str,
+        args: Vec<String>,
+        add_python_env: bool,
+    ) -> Result<ExecOutput, HarnessError> {
+        let redactor = refresh_redactor(&self.config.vault, &self.fallback_redactor)?;
+        if self.shut_down.load(Ordering::SeqCst) {
+            return Err(redact_harness_error(
+                HarnessError::Runtime(RuntimeError::Cancelled),
+                &redactor,
+            ));
+        }
+
         let env = match self.resolve_session_env() {
             Ok(mut e) => {
-                for (k, v) in python_default_env(&self.config.user) {
-                    e.entry(k).or_insert(v);
+                if add_python_env {
+                    for (k, v) in python_default_env(&self.config.user) {
+                        e.entry(k).or_insert(v);
+                    }
                 }
                 e
             }
@@ -792,8 +860,8 @@ impl HarnessSession {
             umask: 0o022,
             cwd: self.default_cwd.clone(),
             env,
-            argv0: String::from("python3"),
-            args: vec![String::from("-c"), code.to_owned()],
+            argv0: argv0.to_owned(),
+            args,
             fd_table,
             vfs: Arc::clone(&self.vfs),
             net: Arc::clone(&self.audited_net),

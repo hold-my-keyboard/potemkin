@@ -20,13 +20,10 @@ class WasiExit extends Error {
   }
 }
 
-export async function runWasiP1Module(wasmBytes, args, stdinText, sandbox) {
+function createWasiEnv(args, stdinBytes, sandbox, envEntries, stdoutChunks, stderrChunks) {
   const enc = new TextEncoder();
   const dec = new TextDecoder();
-  const stdinBytes = enc.encode(stdinText || "");
   let stdinPos = 0;
-  const stdoutChunks = [];
-  const stderrChunks = [];
 
   const fds = new Map();
   fds.set(0, { kind: "stdin" });
@@ -35,9 +32,9 @@ export async function runWasiP1Module(wasmBytes, args, stdinText, sandbox) {
   fds.set(3, { kind: "preopen", path: "/" });
   let nextFd = 4;
 
-  let memory = null;
-  const view = () => new DataView(memory.buffer);
-  const u8 = () => new Uint8Array(memory.buffer);
+  const memRef = { memory: null };
+  const view = () => new DataView(memRef.memory.buffer);
+  const u8 = () => new Uint8Array(memRef.memory.buffer);
 
   const joinPath = (base, rel) => {
     if (rel.startsWith("/")) return rel;
@@ -52,8 +49,6 @@ export async function runWasiP1Module(wasmBytes, args, stdinText, sandbox) {
     if (label === "char") return FILETYPE_CHAR;
     return FILETYPE_UNKNOWN;
   };
-
-  const envEntries = [`HOME=/home/${sandbox.user()}`, `USER=${sandbox.user()}`, `PWD=${sandbox.cwd()}`, "PATH=/usr/local/bin:/usr/bin:/bin"];
 
   const wasi = {
     args_sizes_get(argcPtr, argvBufSizePtr) {
@@ -356,7 +351,7 @@ export async function runWasiP1Module(wasmBytes, args, stdinText, sandbox) {
       return ENOSYS;
     },
     path_readlink() {
-      return ENOSYS;
+      return ENOENT;
     },
     path_rename() {
       return ENOSYS;
@@ -399,7 +394,8 @@ export async function runWasiP1Module(wasmBytes, args, stdinText, sandbox) {
       dv.setUint32(bufusedPtr, written, true);
       return ESUCCESS;
     },
-    poll_oneoff() {
+    poll_oneoff(_inPtr, _outPtr, nsubs, neventsPtr) {
+      view().setUint32(neventsPtr, Math.min(nsubs, 0), true);
       return ENOSYS;
     },
     proc_exit(code) {
@@ -410,10 +406,156 @@ export async function runWasiP1Module(wasmBytes, args, stdinText, sandbox) {
     },
   };
 
-  const { instance } = await WebAssembly.instantiate(wasmBytes, {
-    wasi_snapshot_preview1: wasi,
-  });
-  memory = instance.exports.memory;
+  return { wasi, fds, memRef, view, u8 };
+}
+
+function concatBytes(chunks) {
+  const len = chunks.reduce((s, c) => s + c.length, 0);
+  const out = new Uint8Array(len);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  return out;
+}
+
+function bytesToB64(bytes) {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function b64ToBytes(b64) {
+  if (!b64) return new Uint8Array(0);
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function shellQuote(s) {
+  return `'${String(s).replace(/'/g, "'\\''")}'`;
+}
+
+function makePotemkinProcImports(memRef, sandbox, compiledTools) {
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const results = new Map();
+  let nextHandle = 1;
+
+  const runToolSync = (program, args, stdinBytes) => {
+    const base = program.split("/").pop();
+    const compiled = compiledTools.get(base);
+    if (compiled) {
+      const stdoutChunks = [];
+      const stderrChunks = [];
+      const envEntries = [
+        `HOME=/home/${sandbox.user()}`,
+        `USER=${sandbox.user()}`,
+        `PWD=${sandbox.cwd()}`,
+        "PATH=/usr/local/bin:/usr/bin:/bin",
+      ];
+      const env = createWasiEnv([base, ...args], stdinBytes, sandbox, envEntries, stdoutChunks, stderrChunks);
+      const instance = new WebAssembly.Instance(compiled, {
+        wasi_snapshot_preview1: env.wasi,
+      });
+      env.memRef.memory = instance.exports.memory;
+      let exitCode = 0;
+      try {
+        if (typeof instance.exports._start === "function") {
+          instance.exports._start();
+        }
+      } catch (err) {
+        if (err instanceof WasiExit) exitCode = err.code;
+        else throw err;
+      } finally {
+        for (const fd of Array.from(env.fds.keys())) {
+          if (fd >= 4) env.wasi.fd_close(fd);
+        }
+      }
+      return {
+        code: exitCode,
+        stdout_b64: bytesToB64(concatBytes(stdoutChunks)),
+        stderr_b64: bytesToB64(concatBytes(stderrChunks)),
+      };
+    }
+
+    const line = [base, ...args.map(shellQuote)].join(" ");
+    const raw = sandbox.exec(line);
+    const parsed = JSON.parse(raw);
+    if (parsed.delegated) {
+      return null;
+    }
+    return {
+      code: parsed.exit_code || 0,
+      stdout_b64: bytesToB64(enc.encode(parsed.stdout || "")),
+      stderr_b64: bytesToB64(enc.encode(parsed.stderr || "")),
+    };
+  };
+
+  return {
+    host_spawn(reqPtr, reqLen, outLenPtr) {
+      try {
+        const mem = new Uint8Array(memRef.memory.buffer);
+        const dv = new DataView(memRef.memory.buffer);
+        const text = dec.decode(mem.subarray(reqPtr, reqPtr + reqLen));
+        const req = JSON.parse(text);
+        const stdinBytes = b64ToBytes(req.stdin_b64 || "");
+        const resp = runToolSync(req.program || "", req.args || [], stdinBytes);
+        if (!resp) {
+          return -ENOENT;
+        }
+        const bytes = enc.encode(JSON.stringify(resp));
+        const handle = nextHandle++;
+        results.set(handle, bytes);
+        dv.setUint32(outLenPtr, bytes.length, true);
+        return handle;
+      } catch {
+        return -EINVAL;
+      }
+    },
+    host_read_result(handle, outPtr, outCap) {
+      const bytes = results.get(handle);
+      if (!bytes) return -EBADF;
+      if (outCap < bytes.length) return -42; // ENOBUFS
+      new Uint8Array(memRef.memory.buffer).set(bytes, outPtr);
+      results.delete(handle);
+      return bytes.length;
+    },
+  };
+}
+
+export async function runWasiP1Module(wasmBytesOrModule, args, stdinText, sandbox, compiledTools = new Map()) {
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const stdinBytes = enc.encode(stdinText || "");
+  const stdoutChunks = [];
+  const stderrChunks = [];
+  const envEntries = [
+    `HOME=/home/${sandbox.user()}`,
+    `USER=${sandbox.user()}`,
+    `PWD=${sandbox.cwd()}`,
+    "PATH=/usr/local/bin:/usr/bin:/bin",
+  ];
+  const env = createWasiEnv(args, stdinBytes, sandbox, envEntries, stdoutChunks, stderrChunks);
+  const procImports = makePotemkinProcImports(env.memRef, sandbox, compiledTools);
+
+  const imports = {
+    wasi_snapshot_preview1: env.wasi,
+    potemkin_proc: procImports,
+  };
+  const instantiated =
+    wasmBytesOrModule instanceof WebAssembly.Module
+      ? { instance: await WebAssembly.instantiate(wasmBytesOrModule, imports) }
+      : await WebAssembly.instantiate(wasmBytesOrModule, imports);
+  const { instance } = instantiated;
+  env.memRef.memory = instance.exports.memory;
 
   let exitCode = 0;
   try {
@@ -427,25 +569,14 @@ export async function runWasiP1Module(wasmBytes, args, stdinText, sandbox) {
       throw err;
     }
   } finally {
-    for (const fd of Array.from(fds.keys())) {
-      if (fd >= 4) wasi.fd_close(fd);
+    for (const fd of Array.from(env.fds.keys())) {
+      if (fd >= 4) env.wasi.fd_close(fd);
     }
   }
 
-  const concat = (chunks) => {
-    const len = chunks.reduce((s, c) => s + c.length, 0);
-    const out = new Uint8Array(len);
-    let pos = 0;
-    for (const c of chunks) {
-      out.set(c, pos);
-      pos += c.length;
-    }
-    return dec.decode(out);
-  };
-
   return {
     exit_code: exitCode,
-    stdout: concat(stdoutChunks),
-    stderr: concat(stderrChunks),
+    stdout: dec.decode(concatBytes(stdoutChunks)),
+    stderr: dec.decode(concatBytes(stderrChunks)),
   };
 }

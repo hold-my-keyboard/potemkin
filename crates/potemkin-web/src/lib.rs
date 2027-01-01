@@ -282,6 +282,29 @@ impl PotemkinWeb {
             .map_err(js_err)
     }
 
+    /// Create an executable stub at `/usr/bin/<name>` so `bash.wasm` resolves it through `PATH`.
+    pub fn register_bin_stub(&self, name: &str) -> Result<(), JsValue> {
+        if name.is_empty() || name.contains('/') || name.contains('\0') {
+            return Err(JsValue::from_str("invalid command name"));
+        }
+        let path = VfsPath::new(&format!("/usr/bin/{name}")).map_err(js_err)?;
+        let root_ctx = self.proc_ctx(0, 0);
+        let _ = self
+            .vfs
+            .open_with_ctx(
+                &root_ctx,
+                &path,
+                OpenFlags {
+                    write: true,
+                    create: true,
+                    mode: 0o755,
+                    ..Default::default()
+                },
+            )
+            .map_err(js_err)?;
+        Ok(())
+    }
+
     /// Write raw bytes to a VFS file (creating or truncating it).
     pub fn vfs_write_bytes(&self, path: &str, bytes: &[u8]) -> Result<(), JsValue> {
         let resolved = self.resolve_path(path).map_err(js_err)?;

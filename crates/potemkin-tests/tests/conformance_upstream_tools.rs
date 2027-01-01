@@ -322,20 +322,30 @@ async fn gnu_coreutils_behavioral_verification() {
     loader
         .load_from_dir(&dist.join("coreutils"), &manifest, &engine, &vfs, &reg)
         .unwrap();
+    let bash_manifest = dist.join("bash").join("manifest.json");
+    if bash_manifest.exists() {
+        let b_bytes = std::fs::read(&bash_manifest).unwrap();
+        let b_manifest = PackLoader::parse_manifest(&b_bytes).unwrap();
+        loader
+            .load_from_dir(&dist.join("bash"), &b_manifest, &engine, &vfs, &reg)
+            .unwrap();
+    }
+    potemkin_runtime::register_chmod_command(&reg);
 
     let vault = Arc::new(SandboxVault::new());
     let env_policy = EnvPolicy::new("user");
     let env = resolve_guest_env("user", Some(&env_policy), &vault, &BTreeMap::new()).unwrap();
-    let shell = ShellEngine::with_registry(reg).with_telemetry(telemetry);
+    let shell = ShellEngine::with_registry(Arc::clone(&reg)).with_telemetry(telemetry);
 
     let run = |script: &'static str| {
         let vfs = Arc::clone(&vfs);
         let vault = Arc::clone(&vault);
         let env = env.clone();
         let limits = limits.clone();
+        let reg = Arc::clone(&reg);
         let shell = shell.clone();
         async move {
-            let ctx = ProcessContext {
+            let mut ctx = ProcessContext {
                 pid: 1,
                 ppid: 0,
                 uid: 1000,
@@ -353,7 +363,45 @@ async fn gnu_coreutils_behavioral_verification() {
                 limits,
                 cancel: CancellationToken::new(),
             };
-            shell.eval(&ctx, script).await.unwrap()
+            if let Some(bash_provider) = reg.resolve_provider("bash") {
+                let (out_tx, out_rx) = potemkin_runtime::bounded_pipe(64);
+                let (err_tx, err_rx) = potemkin_runtime::bounded_pipe(64);
+                ctx.fd_table.set(0, potemkin_runtime::VirtualFd::DevNull);
+                ctx.fd_table
+                    .set(1, potemkin_runtime::VirtualFd::PipeWriter(out_tx));
+                ctx.fd_table
+                    .set(2, potemkin_runtime::VirtualFd::PipeWriter(err_tx));
+                ctx.args = vec!["-c".to_owned(), script.to_owned()];
+                let out_task = tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    while let Some(c) = out_rx.read().await {
+                        buf.extend_from_slice(&c);
+                    }
+                    buf
+                });
+                let err_task = tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    while let Some(c) = err_rx.read().await {
+                        buf.extend_from_slice(&c);
+                    }
+                    buf
+                });
+                let status = potemkin_runtime::python_bridge::with_active_registry(
+                    reg,
+                    bash_provider.execute(ctx),
+                )
+                .await
+                .unwrap();
+                potemkin_runtime::ExecOutput {
+                    status,
+                    stdout: out_task.await.unwrap_or_default(),
+                    stderr: err_task.await.unwrap_or_default(),
+                    truncated: false,
+                    duration: Duration::ZERO,
+                }
+            } else {
+                shell.eval(&ctx, script).await.unwrap()
+            }
         }
     };
 

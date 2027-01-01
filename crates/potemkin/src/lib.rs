@@ -57,6 +57,7 @@ impl From<PackError> for PotemkinError {
 /// Declarative Wasm tool pack preset or directory source for [`PotemkinBuilder`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pack {
+    Bash,
     Coreutils,
     Text,
     Archive,
@@ -74,6 +75,11 @@ impl Pack {
     /// Core POSIX userland pack (`uutils-coreutils`).
     pub fn coreutils() -> Self {
         Self::Coreutils
+    }
+
+    /// Real Bash-compatible shell pack (`brush-core` + `brush-builtins` compiled to `bash.wasm`).
+    pub fn bash() -> Self {
+        Self::Bash
     }
 
     /// Text processing & search pack (`find`, `xargs`, `grep`, `sed`, `awk`, `diff`, `jq`).
@@ -113,6 +119,7 @@ impl Pack {
 
     fn preset_id(&self) -> Option<&'static str> {
         match self {
+            Self::Bash => Some("bash"),
             Self::Coreutils => Some("coreutils"),
             Self::Text => Some("text"),
             Self::Archive => Some("archive"),

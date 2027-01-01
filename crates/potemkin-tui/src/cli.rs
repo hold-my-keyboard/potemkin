@@ -267,6 +267,9 @@ pub async fn build_session_from_cli(
     }
 
     if cli.packs.is_empty() {
+        if pack_exists_on_disk("bash") {
+            builder = builder.with_pack_preset(Pack::bash());
+        }
         if pack_exists_on_disk("coreutils") {
             builder = builder.with_pack_preset(Pack::coreutils());
         }
@@ -277,6 +280,7 @@ pub async fn build_session_from_cli(
                 continue;
             }
             let pack = match trimmed.to_ascii_lowercase().as_str() {
+                "bash" | "sh" => Pack::bash(),
                 "coreutils" => Pack::coreutils(),
                 "text" => Pack::text(),
                 "archive" => Pack::archive(),
