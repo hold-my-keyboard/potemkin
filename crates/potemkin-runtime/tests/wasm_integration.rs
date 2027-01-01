@@ -438,7 +438,7 @@ async fn wasip1_and_wasip2_infinite_loop_preempted_by_epoch_timeout() {
         vfs.mount(VfsPath::root(), Arc::new(MemoryMount::new()))
             .unwrap();
         let limits = ExecLimits {
-            wall_timeout: Duration::from_millis(80),
+            wall_timeout: Some(Duration::from_millis(80)),
             ..ExecLimits::default()
         };
         let ctx = base_ctx(
@@ -498,7 +498,7 @@ async fn wasip1_and_wasip2_oom_caught_by_store_limits() {
         vfs.mount(VfsPath::root(), Arc::new(MemoryMount::new()))
             .unwrap();
         let limits = ExecLimits {
-            max_memory_bytes: 16 * 1024 * 1024,
+            max_memory_bytes: Some(16 * 1024 * 1024),
             ..ExecLimits::default()
         };
         let ctx = base_ctx(
@@ -520,11 +520,14 @@ async fn wasip1_and_wasip2_oom_caught_by_store_limits() {
 async fn bounded_stdout_truncation_streaming_and_telemetry() {
     let fixtures = compile_fixtures();
     let limits = ExecLimits {
-        max_output_bytes: 1024,
+        max_output_bytes: Some(1024),
         ..ExecLimits::audio_safe()
     };
     let telemetry = Arc::new(RuntimeTelemetryProvider::new(&limits));
-    assert_eq!(telemetry.memory_limits().0, limits.max_memory_bytes as u64);
+    assert_eq!(
+        telemetry.memory_limits().0,
+        limits.max_memory_bytes.unwrap() as u64
+    );
     assert_eq!(telemetry.cpu_count(), 1);
     assert!(telemetry.uptime_secs() >= 0.0);
 
@@ -1099,7 +1102,7 @@ fn main() {
 
         // 1) wall_timeout interrupts 10s sleep promptly
         let timeout_limits = ExecLimits {
-            wall_timeout: Duration::from_millis(100),
+            wall_timeout: Some(Duration::from_millis(100)),
             ..ExecLimits::audio_safe()
         };
         let ctx_t = base_ctx(
@@ -1123,7 +1126,7 @@ fn main() {
 
         // 2) CancellationToken interrupts 10s sleep promptly
         let cancel_limits = ExecLimits {
-            wall_timeout: Duration::from_secs(10),
+            wall_timeout: Some(Duration::from_secs(10)),
             ..ExecLimits::audio_safe()
         };
         let ctx_c = base_ctx(

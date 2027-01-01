@@ -145,10 +145,40 @@ pub struct MountSpec {
     pub kind: MountKind,
 }
 
+/// Storage backend for the sandbox's default writable directories (`/home/<user>`, `/tmp`, `/var`,
+/// `/workspace`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SandboxStorage {
+    /// Disk-backed sandbox rooted at a real host directory (`<root>/home`, `<root>/tmp`,
+    /// `<root>/var`, `<root>/workspace`). Zero RAM spent on stored files; bounded only by real
+    /// disk space.
+    DiskBacked { root: PathBuf, create_dirs: bool },
+    /// Ephemeral in-memory mounts for `/home` and `/tmp` with configurable quotas (`None` = no
+    /// artificial byte/inode cap).
+    InMemory {
+        home_max_bytes: Option<u64>,
+        home_max_inodes: Option<u64>,
+        tmp_max_bytes: Option<u64>,
+        tmp_max_inodes: Option<u64>,
+    },
+}
+
+impl Default for SandboxStorage {
+    fn default() -> Self {
+        Self::InMemory {
+            home_max_bytes: None,
+            home_max_inodes: None,
+            tmp_max_bytes: None,
+            tmp_max_inodes: None,
+        }
+    }
+}
+
 /// Configuration for constructing a [`HarnessSession`].
 pub struct SessionConfig {
     pub user: String,
     pub limits: ExecLimits,
+    pub storage: SandboxStorage,
     pub mounts: Vec<MountSpec>,
     pub network: Arc<dyn NetworkPolicy>,
     pub env_policy: EnvPolicy,
@@ -164,6 +194,7 @@ impl Default for SessionConfig {
         Self {
             user: String::from("user"),
             limits: ExecLimits::default(),
+            storage: SandboxStorage::default(),
             mounts: Vec::new(),
             network: Arc::new(DefaultDenyPolicy::new()),
             env_policy: EnvPolicy::default(),
@@ -296,33 +327,88 @@ impl HarnessSession {
             .iter()
             .any(|m| m.vfs_path == sitecustomize_vfs_path);
 
-        let home_fs = if !user_overrides_home {
-            let mem = Arc::new(MemoryMount::new());
-            seed_home_mount(
-                &vfs,
-                &root_ctx,
-                &home_vfs_path,
-                &mem,
-                default_uid,
-                default_gid,
-            )?;
-            vfs.mount(home_vfs_path.clone(), Arc::clone(&mem) as Arc<dyn VfsMount>)?;
-            Some(mem)
-        } else {
-            None
-        };
+        let (home_fs, tmp_fs) = match &config.storage {
+            SandboxStorage::DiskBacked { root, create_dirs } => {
+                let workspace_vfs_path = VfsPath::new("/workspace")?;
+                let var_vfs_path = VfsPath::new("/var")?;
+                let defaults = [
+                    ("home", home_vfs_path.clone(), true),
+                    ("tmp", tmp_vfs_path.clone(), false),
+                    ("var", var_vfs_path, false),
+                    ("workspace", workspace_vfs_path, false),
+                ];
+                for (subdir, vfs_path, is_home) in defaults {
+                    if config.mounts.iter().any(|m| m.vfs_path == vfs_path) {
+                        continue;
+                    }
+                    let host_dir = root.join(subdir);
+                    if *create_dirs {
+                        std::fs::create_dir_all(&host_dir)
+                            .map_err(|e| HarnessError::Vfs(VfsError::Io(e.to_string())))?;
+                    }
+                    let host = Arc::new(
+                        HostMount::open_path(&host_dir, HostMountMode::ReadWrite)?
+                            .with_default_owner(default_uid, default_gid),
+                    );
+                    if is_home {
+                        seed_home_mount_if_missing(
+                            &vfs,
+                            &root_ctx,
+                            &home_vfs_path,
+                            host.as_ref(),
+                            default_uid,
+                            default_gid,
+                        )?;
+                    }
+                    vfs.mount(vfs_path, host)?;
+                }
+                (None, None)
+            }
+            SandboxStorage::InMemory {
+                home_max_bytes,
+                home_max_inodes,
+                tmp_max_bytes,
+                tmp_max_inodes,
+            } => {
+                let home_fs = if !user_overrides_home {
+                    let mem = match (home_max_bytes, home_max_inodes) {
+                        (None, None) => Arc::new(MemoryMount::unbounded()),
+                        (b, i) => Arc::new(MemoryMount::with_quotas(
+                            b.unwrap_or(u64::MAX),
+                            i.unwrap_or(u64::MAX),
+                        )),
+                    };
+                    seed_home_mount(
+                        &vfs,
+                        &root_ctx,
+                        &home_vfs_path,
+                        &mem,
+                        default_uid,
+                        default_gid,
+                    )?;
+                    vfs.mount(home_vfs_path.clone(), Arc::clone(&mem) as Arc<dyn VfsMount>)?;
+                    Some(mem)
+                } else {
+                    None
+                };
 
-        let tmp_fs = if !user_overrides_tmp {
-            let mem = Arc::new(MemoryMount::with_quotas_and_type(
-                64 * 1024 * 1024,
-                16_384,
-                "tmpfs",
-            ));
-            mem.set_mode(&VfsPath::root(), 0o1777)?;
-            vfs.mount(tmp_vfs_path, Arc::clone(&mem) as Arc<dyn VfsMount>)?;
-            Some(mem)
-        } else {
-            None
+                let tmp_fs = if !user_overrides_tmp {
+                    let mem = match (tmp_max_bytes, tmp_max_inodes) {
+                        (None, None) => Arc::new(MemoryMount::unbounded_with_type("tmpfs")),
+                        (b, i) => Arc::new(MemoryMount::with_quotas_and_type(
+                            b.unwrap_or(u64::MAX),
+                            i.unwrap_or(u64::MAX),
+                            "tmpfs",
+                        )),
+                    };
+                    mem.set_mode(&VfsPath::root(), 0o1777)?;
+                    vfs.mount(tmp_vfs_path, Arc::clone(&mem) as Arc<dyn VfsMount>)?;
+                    Some(mem)
+                } else {
+                    None
+                };
+                (home_fs, tmp_fs)
+            }
         };
 
         for m in &config.mounts {
@@ -688,7 +774,12 @@ impl HarnessSession {
         let registry_for_exec = Arc::clone(&self.registry);
         let exec_res = tokio::select! {
             _ = cancel.cancelled() => Err(RuntimeError::Cancelled),
-            _ = tokio::time::sleep(timeout_dur) => {
+            _ = async {
+                match timeout_dur {
+                    Some(d) => tokio::time::sleep(d).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
                 cancel.cancel();
                 Err(RuntimeError::Timeout)
             }
@@ -850,7 +941,7 @@ impl Drop for ActiveCancelGuard {
 struct PythonCapture {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
-    max_bytes: usize,
+    max_bytes: Option<usize>,
     truncated: bool,
     stream_state: Arc<Mutex<StreamRedactorState>>,
 }
@@ -860,16 +951,22 @@ impl PythonCapture {
         if data.is_empty() {
             return;
         }
-        let total = self.stdout.len().saturating_add(self.stderr.len());
-        let rem = self.max_bytes.saturating_sub(total);
-        if rem == 0 {
-            self.truncated = true;
-            return;
-        }
-        let take = data.len().min(rem);
-        if take < data.len() {
-            self.truncated = true;
-        }
+        let take = match self.max_bytes {
+            Some(cap) => {
+                let total = self.stdout.len().saturating_add(self.stderr.len());
+                let rem = cap.saturating_sub(total);
+                if rem == 0 {
+                    self.truncated = true;
+                    return;
+                }
+                let t = data.len().min(rem);
+                if t < data.len() {
+                    self.truncated = true;
+                }
+                t
+            }
+            None => data.len(),
+        };
         let slice = &data[..take];
         match channel {
             OutputChannel::Stdout => self.stdout.extend_from_slice(slice),
@@ -947,6 +1044,100 @@ fn ensure_vfs_dir_if_writable(
                 Err(e) => return Err(e),
             },
             Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+fn seed_home_mount_if_missing(
+    vfs: &VirtualRoot,
+    root_ctx: &ProcessContextInfo,
+    home_vfs_path: &VfsPath,
+    dest: &HostMount,
+    uid: u32,
+    gid: u32,
+) -> Result<(), VfsError> {
+    copy_vfs_subtree_to_host_if_missing(
+        vfs,
+        root_ctx,
+        home_vfs_path,
+        &VfsPath::root(),
+        dest,
+        uid,
+        gid,
+    )
+}
+
+fn copy_vfs_subtree_to_host_if_missing(
+    vfs: &VirtualRoot,
+    root_ctx: &ProcessContextInfo,
+    src_abs: &VfsPath,
+    dst_rel: &VfsPath,
+    dest: &HostMount,
+    uid: u32,
+    gid: u32,
+) -> Result<(), VfsError> {
+    let Ok(entries) = vfs.read_dir_with_ctx(root_ctx, src_abs) else {
+        return Ok(());
+    };
+    for entry in entries {
+        let src_child = src_abs.join(&entry.name)?;
+        let dst_child = dst_rel.join(&entry.name)?;
+        let meta = vfs.stat_with_ctx(root_ctx, &src_child, false)?;
+        match meta.file_type {
+            FileType::Dir => {
+                match dest.mkdir(&dst_child, meta.mode) {
+                    Ok(()) | Err(VfsError::AlreadyExists(_)) => {}
+                    Err(e) => return Err(e),
+                }
+                let _ = dest.set_owner(&dst_child, uid, gid);
+                copy_vfs_subtree_to_host_if_missing(
+                    vfs, root_ctx, &src_child, &dst_child, dest, uid, gid,
+                )?;
+            }
+            FileType::File => {
+                if dest.stat(&dst_child, false).is_ok() {
+                    continue;
+                }
+                let mut src_f = vfs.open_with_ctx(
+                    root_ctx,
+                    &src_child,
+                    OpenFlags {
+                        read: true,
+                        ..Default::default()
+                    },
+                )?;
+                let mut bytes = Vec::new();
+                let mut buf = [0u8; 4096];
+                loop {
+                    let n = src_f.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    bytes.extend_from_slice(&buf[..n]);
+                }
+                let mut dst_f = dest.open(
+                    &dst_child,
+                    OpenFlags {
+                        read: true,
+                        write: true,
+                        create: true,
+                        truncate: true,
+                        ..Default::default()
+                    },
+                )?;
+                let mut written = 0usize;
+                while written < bytes.len() {
+                    let n = dst_f.write(&bytes[written..])?;
+                    if n == 0 {
+                        break;
+                    }
+                    written += n;
+                }
+                let _ = dest.set_mode(&dst_child, meta.mode);
+                let _ = dest.set_owner(&dst_child, uid, gid);
+            }
+            _ => {}
         }
     }
     Ok(())

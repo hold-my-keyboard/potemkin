@@ -173,6 +173,112 @@ async fn network_presets_and_session_forwarding_work() {
 }
 
 #[tokio::test]
+async fn disk_backed_sandbox_persists_across_sessions_and_uses_unbounded_defaults() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let root = dir.path().join("sandbox-root");
+
+    assert_eq!(ExecLimits::default(), ExecLimits::unbounded());
+    assert_eq!(ExecLimits::default().max_memory_bytes, None);
+    assert_eq!(ExecLimits::default().wall_timeout, None);
+    assert_eq!(ExecLimits::default().max_output_bytes, None);
+    assert_eq!(ExecLimits::default().max_processes, None);
+    assert_eq!(ExecLimits::default().max_subshell_depth, None);
+
+    let s1 = Potemkin::builder()
+        .user("boxuser")
+        .sandbox_dir(&root)
+        .unbounded()
+        .build()
+        .await
+        .unwrap();
+    assert_eq!(s1.limits().max_memory_bytes, None);
+
+    let out = s1
+        .exec_bash(
+            "echo home-data > /home/boxuser/note.txt && \
+             echo tmp-data > /tmp/scratch.bin && \
+             echo var-data > /var/state.txt && \
+             echo ws-data > /workspace/project.txt",
+        )
+        .await
+        .unwrap();
+    assert!(
+        out.status.is_success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!out.truncated);
+    s1.shutdown().await.unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(root.join("home").join("note.txt")).unwrap(),
+        "home-data\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("tmp").join("scratch.bin")).unwrap(),
+        "tmp-data\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("var").join("state.txt")).unwrap(),
+        "var-data\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("workspace").join("project.txt")).unwrap(),
+        "ws-data\n"
+    );
+
+    // Custom user edit in .bashrc must survive reopening the same sandbox_dir.
+    std::fs::write(root.join("home").join(".bashrc"), "# custom persistent\n").unwrap();
+
+    let s2 = Potemkin::builder()
+        .user("boxuser")
+        .sandbox_dir(&root)
+        .max_output_bytes(Some(16))
+        .build()
+        .await
+        .unwrap();
+    let check = s2.exec_bash("echo 1234567890abcdefghij").await.unwrap();
+    assert!(check.truncated);
+    assert_eq!(check.stdout.len(), 16);
+
+    let s3 = Potemkin::builder()
+        .user("boxuser")
+        .sandbox_dir(&root)
+        .build()
+        .await
+        .unwrap();
+    let persisted = s3
+        .exec_bash(
+            "read -r h < /home/boxuser/note.txt && \
+             read -r t < /tmp/scratch.bin && \
+             read -r w < /workspace/project.txt && \
+             read -r b < /home/boxuser/.bashrc && \
+             printf '%s:%s:%s:%s' \"$h\" \"$t\" \"$w\" \"$b\"",
+        )
+        .await
+        .unwrap();
+    assert!(persisted.status.is_success());
+    let text = String::from_utf8_lossy(&persisted.stdout);
+    assert!(text.contains("home-data"), "got: {text}");
+    assert!(text.contains("tmp-data"), "got: {text}");
+    assert!(text.contains("ws-data"), "got: {text}");
+    assert!(text.contains("# custom persistent"), "got: {text}");
+    s3.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn unbounded_default_does_not_truncate_large_output() {
+    let session = Potemkin::builder().build().await.unwrap();
+    let out = session
+        .exec_bash("s=AAAAAAAAAA; s=$s$s$s$s$s$s$s$s$s$s; s=$s$s$s$s$s$s$s$s$s$s; s=$s$s$s$s$s$s$s$s$s$s; printf '%s' \"$s\"")
+        .await
+        .unwrap();
+    assert!(out.status.is_success());
+    assert!(!out.truncated);
+    assert_eq!(out.stdout.len(), 10_000);
+}
+
+#[tokio::test]
 async fn with_pack_from_dir_loads_custom_wasm_pack() {
     let pack_dir = tempfile::tempdir().unwrap();
     let src = pack_dir.path().join("hello_pack.rs");

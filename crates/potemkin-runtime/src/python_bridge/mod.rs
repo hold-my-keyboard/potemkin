@@ -88,15 +88,15 @@ pub(crate) fn current_active_registry() -> Option<Arc<CommandRegistry>> {
 /// Shared process/depth budget enforced across nested Wasm `host_spawn` calls.
 pub(crate) struct ProcessBudget {
     active: AtomicUsize,
-    max_processes: usize,
-    max_depth: usize,
+    max_processes: Option<usize>,
+    max_depth: Option<usize>,
 }
 
 impl ProcessBudget {
-    pub(crate) fn new(max_processes: usize, max_depth: usize) -> Self {
+    pub(crate) fn new(max_processes: Option<usize>, max_depth: Option<usize>) -> Self {
         Self {
             active: AtomicUsize::new(1),
-            max_processes: max_processes.max(1),
+            max_processes: max_processes.map(|m| m.max(1)),
             max_depth,
         }
     }
@@ -105,18 +105,28 @@ impl ProcessBudget {
         self: &Arc<Self>,
         child_depth: usize,
     ) -> Result<ProcessSlotGuard, ()> {
-        if child_depth > self.max_depth {
+        if let Some(max_d) = self.max_depth
+            && child_depth > max_d
+        {
             return Err(());
         }
-        let max = self.max_processes;
-        self.active
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |cur| {
-                if cur < max { Some(cur + 1) } else { None }
-            })
-            .map(|_| ProcessSlotGuard {
-                budget: Arc::clone(self),
-            })
-            .map_err(|_| ())
+        match self.max_processes {
+            Some(max) => self
+                .active
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |cur| {
+                    if cur < max { Some(cur + 1) } else { None }
+                })
+                .map(|_| ProcessSlotGuard {
+                    budget: Arc::clone(self),
+                })
+                .map_err(|_| ()),
+            None => {
+                self.active.fetch_add(1, Ordering::SeqCst);
+                Ok(ProcessSlotGuard {
+                    budget: Arc::clone(self),
+                })
+            }
+        }
     }
 }
 

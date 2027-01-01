@@ -398,8 +398,8 @@ mod tests {
     #[test]
     fn process_table_enforces_max_processes_and_subshell_depth() {
         let limits = ExecLimits {
-            max_processes: 2,
-            max_subshell_depth: 1,
+            max_processes: Some(2),
+            max_subshell_depth: Some(1),
             ..ExecLimits::default()
         };
         let table = VirtualProcessTable::default();

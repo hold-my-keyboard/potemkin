@@ -255,23 +255,27 @@ fn handle_read_file(
             .map_err(|e| HarnessError::Vfs(VfsError::Io(e.to_string())))?;
     }
 
-    let max_cap = session.limits().max_output_bytes.max(64 * 1024);
-    let max_read = match parsed.limit {
-        Some(0) => {
+    let max_cap = session.limits().max_output_bytes.map(|n| n.max(64 * 1024));
+    let max_read = match (parsed.limit, max_cap) {
+        (Some(0), _) => {
             return Err(HarnessError::InvalidArgs(
                 "read_file limit must be at least 1".to_owned(),
             ));
         }
-        Some(l) => l.min(max_cap),
-        None => max_cap,
+        (Some(l), Some(cap)) => Some(l.min(cap)),
+        (Some(l), None) => Some(l),
+        (None, cap) => cap,
     };
 
     let mut buf = Vec::new();
     let mut scratch = [0u8; 8192];
     let mut truncated = false;
 
-    while buf.len() < max_read {
-        let want = (max_read - buf.len()).min(scratch.len());
+    while max_read.is_none_or(|m| buf.len() < m) {
+        let want = match max_read {
+            Some(m) => (m - buf.len()).min(scratch.len()),
+            None => scratch.len(),
+        };
         let n = file.read(&mut scratch[..want])?;
         if n == 0 {
             break;
@@ -279,7 +283,7 @@ fn handle_read_file(
         buf.extend_from_slice(&scratch[..n]);
     }
 
-    if buf.len() == max_read {
+    if max_read.is_some_and(|m| buf.len() == m) {
         let mut probe = [0u8; 1];
         if let Ok(n) = file.read(&mut probe)
             && n > 0

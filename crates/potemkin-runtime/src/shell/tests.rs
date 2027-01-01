@@ -514,7 +514,7 @@ async fn shebang_and_background_jobs_work() {
 async fn enforces_subshell_depth_output_cap_timeout_and_cancellation() {
     // 1. Subshell depth limit
     let limits_depth = ExecLimits {
-        max_subshell_depth: 2,
+        max_subshell_depth: Some(2),
         ..ExecLimits::default()
     };
     let (engine, ctx, _) = make_sandbox(limits_depth);
@@ -523,7 +523,7 @@ async fn enforces_subshell_depth_output_cap_timeout_and_cancellation() {
 
     // 2. Output cap
     let limits_cap = ExecLimits {
-        max_output_bytes: 10,
+        max_output_bytes: Some(10),
         ..ExecLimits::default()
     };
     let (engine_cap, ctx_cap, _) = make_sandbox(limits_cap);
@@ -548,7 +548,7 @@ async fn enforces_subshell_depth_output_cap_timeout_and_cancellation() {
 
     // 4. Wall timeout
     let limits_to = ExecLimits {
-        wall_timeout: Duration::from_millis(40),
+        wall_timeout: Some(Duration::from_millis(40)),
         ..ExecLimits::default()
     };
     let (engine_to, ctx_to, _) = make_sandbox(limits_to);
@@ -675,8 +675,8 @@ async fn assignment_only_command_preserves_dollar_question_and_cmd_sub_status() 
 #[tokio::test]
 async fn detached_background_and_coproc_do_not_hang_stdout_drain_or_leak_pids() {
     let limits = ExecLimits {
-        wall_timeout: Duration::from_secs(10),
-        max_processes: 8,
+        wall_timeout: Some(Duration::from_secs(10)),
+        max_processes: Some(8),
         ..ExecLimits::default()
     };
     let telemetry = Arc::new(RuntimeTelemetryProvider::new(&limits));

@@ -10,7 +10,8 @@ use thiserror::Error;
 use tokio::sync::broadcast;
 
 pub use potemkin_harness::{
-    ExecEvent, HarnessError, HarnessSession, MountKind, MountSpec, SessionConfig, ToolDefinition,
+    ExecEvent, HarnessError, HarnessSession, MountKind, MountSpec, SandboxStorage, SessionConfig,
+    ToolDefinition,
 };
 pub use potemkin_net::{AllowlistPolicy, DefaultDenyPolicy, NetworkPolicy};
 pub use potemkin_packs::{PackError, PackLoader, PackManifest};
@@ -192,6 +193,7 @@ pub struct PotemkinBuilder {
     secrets: Vec<PendingSecret>,
     network: Option<Arc<dyn NetworkPolicy>>,
     limits: ExecLimits,
+    storage: SandboxStorage,
     packs: Vec<PackManifest>,
     pack_presets: Vec<Pack>,
     cache_dir: Option<PathBuf>,
@@ -216,6 +218,7 @@ impl PotemkinBuilder {
             secrets: Vec::new(),
             network: None,
             limits: ExecLimits::default(),
+            storage: SandboxStorage::default(),
             packs: Vec::new(),
             pack_presets: Vec::new(),
             cache_dir: None,
@@ -303,6 +306,65 @@ impl PotemkinBuilder {
 
     pub fn limits(mut self, limits: ExecLimits) -> Self {
         self.limits = limits;
+        self
+    }
+
+    /// Back the sandbox's writable system dirs (`/home/<user>`, `/tmp`, `/var`, `/workspace`)
+    /// directly on a real host directory so files use zero RAM and persist across sessions.
+    pub fn sandbox_dir(mut self, root: impl AsRef<Path>) -> Self {
+        self.storage = SandboxStorage::DiskBacked {
+            root: root.as_ref().to_path_buf(),
+            create_dirs: true,
+        };
+        self
+    }
+
+    /// Explicitly configure sandbox storage ([`SandboxStorage::DiskBacked`] or
+    /// [`SandboxStorage::InMemory`]).
+    pub fn storage(mut self, storage: SandboxStorage) -> Self {
+        self.storage = storage;
+        self
+    }
+
+    /// Disable all artificial execution caps (RAM, timeout, output, process, and subshell depth).
+    pub fn unbounded(mut self) -> Self {
+        self.limits = ExecLimits::unbounded();
+        self
+    }
+
+    /// Set or disable (`None`) the per-guest Wasm linear memory ceiling.
+    pub fn max_memory_bytes(mut self, limit: Option<usize>) -> Self {
+        self.limits.max_memory_bytes = limit;
+        self
+    }
+
+    /// Set or disable (`None`) the per-invocation wall-clock timeout.
+    pub fn wall_timeout(mut self, limit: Option<std::time::Duration>) -> Self {
+        self.limits.wall_timeout = limit;
+        self
+    }
+
+    /// Set or disable (`None`) the combined stdout/stderr capture limit.
+    pub fn max_output_bytes(mut self, limit: Option<usize>) -> Self {
+        self.limits.max_output_bytes = limit;
+        self
+    }
+
+    /// Set or disable (`None`) the virtual process count limit.
+    pub fn max_processes(mut self, limit: Option<usize>) -> Self {
+        self.limits.max_processes = limit;
+        self
+    }
+
+    /// Set or disable (`None`) the subshell/nested-spawn depth limit.
+    pub fn max_subshell_depth(mut self, limit: Option<usize>) -> Self {
+        self.limits.max_subshell_depth = limit;
+        self
+    }
+
+    /// Set the number of concurrent Wasm worker permits.
+    pub fn worker_threads(mut self, threads: usize) -> Self {
+        self.limits.worker_threads = threads.max(1);
         self
     }
 
@@ -409,6 +471,7 @@ impl PotemkinBuilder {
         let config = SessionConfig {
             user: self.user,
             limits: self.limits,
+            storage: self.storage,
             mounts,
             network: self
                 .network

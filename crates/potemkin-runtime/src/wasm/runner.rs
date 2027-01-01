@@ -404,7 +404,10 @@ async fn execute_p1(
     let mut store = Store::new(engine.engine(), state);
     store.limiter(|s| &mut s.store_limits);
 
-    let exec_deadline = Instant::now() + ctx.limits.wall_timeout;
+    let exec_deadline: Option<Instant> = ctx
+        .limits
+        .wall_timeout
+        .and_then(|d| Instant::now().checked_add(d));
     let cancel_epoch = ctx.cancel.clone();
     store.set_epoch_deadline(1);
     store.epoch_deadline_callback(move |mut store_ctx| {
@@ -412,7 +415,9 @@ async fn execute_p1(
             store_ctx.data_mut().cancel_reason = Some(CancelReason::Cancelled);
             return Err(wasmtime::Error::msg("cancelled"));
         }
-        if Instant::now() >= exec_deadline {
+        if let Some(deadline) = exec_deadline
+            && Instant::now() >= deadline
+        {
             store_ctx.data_mut().cancel_reason = Some(CancelReason::Timeout);
             return Err(wasmtime::Error::msg("timeout"));
         }
@@ -420,11 +425,16 @@ async fn execute_p1(
     });
 
     let cancel_select = ctx.cancel.clone();
-    let tokio_deadline = tokio::time::Instant::from_std(exec_deadline);
+    let tokio_deadline = exec_deadline.map(tokio::time::Instant::from_std);
     tokio::select! {
         biased;
         _ = cancel_select.cancelled() => Err(RuntimeError::Cancelled),
-        _ = tokio::time::sleep_until(tokio_deadline) => Err(RuntimeError::Timeout),
+        _ = async {
+            match tokio_deadline {
+                Some(d) => tokio::time::sleep_until(d).await,
+                None => std::future::pending::<()>().await,
+            }
+        } => Err(RuntimeError::Timeout),
         res = async {
             let instance = match linker.instantiate_async(&mut store, &module).await {
                 Ok(inst) => inst,
@@ -609,7 +619,10 @@ async fn execute_p2(
     let mut store = Store::new(engine.engine(), state);
     store.limiter(|s| &mut s.store_limits);
 
-    let exec_deadline = Instant::now() + ctx.limits.wall_timeout;
+    let exec_deadline: Option<Instant> = ctx
+        .limits
+        .wall_timeout
+        .and_then(|d| Instant::now().checked_add(d));
     let cancel_epoch = ctx.cancel.clone();
     store.set_epoch_deadline(1);
     store.epoch_deadline_callback(move |mut store_ctx| {
@@ -617,7 +630,9 @@ async fn execute_p2(
             store_ctx.data_mut().cancel_reason = Some(CancelReason::Cancelled);
             return Err(wasmtime::Error::msg("cancelled"));
         }
-        if Instant::now() >= exec_deadline {
+        if let Some(deadline) = exec_deadline
+            && Instant::now() >= deadline
+        {
             store_ctx.data_mut().cancel_reason = Some(CancelReason::Timeout);
             return Err(wasmtime::Error::msg("timeout"));
         }
@@ -625,11 +640,16 @@ async fn execute_p2(
     });
 
     let cancel_select = ctx.cancel.clone();
-    let tokio_deadline = tokio::time::Instant::from_std(exec_deadline);
+    let tokio_deadline = exec_deadline.map(tokio::time::Instant::from_std);
     tokio::select! {
         biased;
         _ = cancel_select.cancelled() => Err(RuntimeError::Cancelled),
-        _ = tokio::time::sleep_until(tokio_deadline) => Err(RuntimeError::Timeout),
+        _ = async {
+            match tokio_deadline {
+                Some(d) => tokio::time::sleep_until(d).await,
+                None => std::future::pending::<()>().await,
+            }
+        } => Err(RuntimeError::Timeout),
         res = async {
             let command = match Command::instantiate_async(&mut store, &component, &linker).await {
                 Ok(cmd) => cmd,

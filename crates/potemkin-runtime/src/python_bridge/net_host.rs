@@ -443,7 +443,7 @@ async fn execute_http(
     req: HttpBridgeRequest,
     body_bytes: Vec<u8>,
     cancel: crate::CancellationToken,
-    timeout_dur: std::time::Duration,
+    timeout_dur: Option<std::time::Duration>,
 ) -> Result<HttpBridgeResponse, HttpBridgeError> {
     let method = Method::from_bytes(req.method.trim().as_bytes()).map_err(|e| HttpBridgeError {
         error: format!("invalid HTTP method: {e}"),
@@ -468,7 +468,12 @@ async fn execute_http(
                 errno: WASI_ECANCELED,
             });
         }
-        _ = tokio::time::sleep(timeout_dur) => {
+        _ = async {
+            match timeout_dur {
+                Some(d) => tokio::time::sleep(d).await,
+                None => std::future::pending::<()>().await,
+            }
+        } => {
             return Err(HttpBridgeError {
                 error: "HTTP request timed out".to_owned(),
                 errno: WASI_ETIMEDOUT,

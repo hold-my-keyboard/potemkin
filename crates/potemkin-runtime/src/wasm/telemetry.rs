@@ -20,11 +20,19 @@ pub struct RuntimeTelemetryProvider {
     open_fds: RwLock<BTreeMap<u32, Vec<VirtualFdInfo>>>,
 }
 
+/// Default reported `/proc/meminfo` ceiling when `ExecLimits::max_memory_bytes` is `None`
+/// (standard 32-bit WebAssembly linear memory address space: 4 GiB).
+const WASM32_MAX_MEMORY_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
 impl RuntimeTelemetryProvider {
     /// Create a new telemetry provider initialized from [`ExecLimits`].
     pub fn new(limits: &ExecLimits) -> Self {
+        let reported_max = limits
+            .max_memory_bytes
+            .map(|n| n as u64)
+            .unwrap_or(WASM32_MAX_MEMORY_BYTES);
         Self {
-            max_memory_bytes: AtomicU64::new(limits.max_memory_bytes as u64),
+            max_memory_bytes: AtomicU64::new(reported_max),
             used_memory_bytes: AtomicU64::new(0),
             cpu_count: u32::try_from(limits.worker_threads.max(1)).unwrap_or(u32::MAX),
             boot_time: Instant::now(),

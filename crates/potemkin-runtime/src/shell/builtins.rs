@@ -2054,7 +2054,7 @@ async fn builtin_sudo(
                 && matches!(fd, VirtualFd::PipeReader(_) | VirtualFd::VfsFile(_))
             {
                 let max_bytes = child.limits.max_memory_bytes;
-                input_bytes = crate::proc::read_fd_to_end(&fd, Some(max_bytes))
+                input_bytes = crate::proc::read_fd_to_end(&fd, max_bytes)
                     .await
                     .unwrap_or_default();
             }
@@ -2479,7 +2479,14 @@ async fn builtin_free(state: &ShellState, args: &[String]) -> Result<BuiltinOutc
         }
         (total_kb * 1024, total_kb.saturating_sub(free_kb) * 1024)
     } else {
-        (state.limits.max_memory_bytes as u64, 0)
+        (
+            state
+                .limits
+                .max_memory_bytes
+                .map(|n| n as u64)
+                .unwrap_or(4 * 1024 * 1024 * 1024),
+            0,
+        )
     };
 
     let free_bytes = total_bytes.saturating_sub(used_bytes);
@@ -2866,7 +2873,7 @@ async fn builtin_xargs(
     };
 
     let raw_stdin = if let Some(fd) = state.fd_table.get(0).cloned() {
-        crate::proc::read_fd_to_end(&fd, Some(state.limits.max_memory_bytes)).await?
+        crate::proc::read_fd_to_end(&fd, state.limits.max_memory_bytes).await?
     } else {
         Vec::new()
     };

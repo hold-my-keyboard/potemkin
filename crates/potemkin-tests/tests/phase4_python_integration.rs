@@ -638,7 +638,7 @@ async fn p4_7_python_timeout_and_oom_preemption() {
 
     // 1. Infinite loop preempted cleanly by wall_timeout -> RuntimeError::Timeout
     let to_limits = ExecLimits {
-        wall_timeout: Duration::from_millis(150),
+        wall_timeout: Some(Duration::from_millis(150)),
         ..ExecLimits::default()
     };
     let sb_to = setup_python_sandbox(
@@ -661,8 +661,8 @@ async fn p4_7_python_timeout_and_oom_preemption() {
 
     // 2. Massive allocation stopped cleanly by ExecLimits::max_memory_bytes without crashing host
     let oom_limits = ExecLimits {
-        max_memory_bytes: 64 * 1024 * 1024,
-        wall_timeout: Duration::from_secs(10),
+        max_memory_bytes: Some(64 * 1024 * 1024),
+        wall_timeout: Some(Duration::from_secs(10)),
         ..ExecLimits::default()
     };
     let sb_oom = setup_python_sandbox(

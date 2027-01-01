@@ -37,7 +37,9 @@ Both `--no-default-features` and `--all-features` compile cleanly without prebui
 
 Never run AI tool calls on an audio callback thread or UI render thread. Potemkin executes all Wasmtime compilation (`spawn_blocking`), Wasm guest execution (blocking worker pool + epoch-interruption background ticker), and shell evaluation on Tokio background tasks.
 
-Use `ExecLimits::audio_safe()` for host applications with strict latency budgets:
+All resource limits in `ExecLimits` (`max_memory_bytes`, `wall_timeout`, `max_output_bytes`, `max_processes`, `max_subshell_depth`) are `Option<...>` and **default to `None` (unbounded)**—so sandboxes never hit arbitrary artificial ceilings unless you opt in. For disk-backed `/home`, `/tmp`, `/var`, and `/workspace` (zero RAM file storage, persisted straight to SSD), call `.sandbox_dir("./sandboxes/my-box")` on `Potemkin::builder()`.
+
+Use `ExecLimits::audio_safe()` (or `ExecLimits::conservative()` / per-field setters like `.max_memory_bytes(...)`) when your host app explicitly wants strict latency/memory budgets:
 
 ```rust
 use potemkin::{ExecLimits, NetworkPresets, Potemkin};

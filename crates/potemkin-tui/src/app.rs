@@ -572,9 +572,11 @@ impl App {
     fn seed_initial_telemetry(&mut self) {
         if let Some(session) = self.session.as_ref() {
             let limits = session.limits();
-            self.audit.telemetry.mem_total_bytes =
-                u64::try_from(limits.max_memory_bytes).unwrap_or(256 * 1024 * 1024);
-            self.audit.telemetry.max_processes = limits.max_processes;
+            self.audit.telemetry.mem_total_bytes = limits
+                .max_memory_bytes
+                .and_then(|n| u64::try_from(n).ok())
+                .unwrap_or(4 * 1024 * 1024 * 1024);
+            self.audit.telemetry.max_processes = limits.max_processes.unwrap_or(usize::MAX);
             self.audit.telemetry.cpu_count = 1;
         }
     }
@@ -1883,7 +1885,10 @@ async fn read_preview_lines(session: &PotemkinSession, path: &str) -> Vec<String
 
 async fn collect_system_telemetry(session: &PotemkinSession) -> SystemTelemetrySnapshot {
     let limits = session.limits();
-    let mut mem_total_bytes = u64::try_from(limits.max_memory_bytes).unwrap_or(256 * 1024 * 1024);
+    let mut mem_total_bytes = limits
+        .max_memory_bytes
+        .and_then(|n| u64::try_from(n).ok())
+        .unwrap_or(4 * 1024 * 1024 * 1024);
     let mut mem_used_bytes = 0u64;
 
     if let Ok(mem_val) = session
@@ -1944,7 +1949,7 @@ async fn collect_system_telemetry(session: &PotemkinSession) -> SystemTelemetryS
         mem_used_bytes,
         cpu_count,
         active_processes,
-        max_processes: limits.max_processes,
+        max_processes: limits.max_processes.unwrap_or(usize::MAX),
         tx_bytes: 0,
         rx_bytes: 0,
     }

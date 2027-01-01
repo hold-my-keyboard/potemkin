@@ -67,8 +67,11 @@ impl PotemkinResourceLimiter {
         limits: &ExecLimits,
         telemetry: Option<Arc<RuntimeTelemetryProvider>>,
     ) -> Self {
-        let inner = StoreLimitsBuilder::new()
-            .memory_size(limits.max_memory_bytes)
+        let mut builder = StoreLimitsBuilder::new();
+        if let Some(mem_bytes) = limits.max_memory_bytes {
+            builder = builder.memory_size(mem_bytes);
+        }
+        let inner = builder
             .table_elements(65_536)
             .instances(16)
             .memories(16)

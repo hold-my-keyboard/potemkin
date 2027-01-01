@@ -46,41 +46,107 @@ impl ExitStatus {
     }
 }
 
-/// Hard resource ceilings enforced on every guest invocation and process tree.
+/// Configurable resource ceilings enforced on guest invocations and process trees.
+///
+/// Every cap is `Option<...>` so callers can disable any or all limits (`None`) or pick a preset
+/// such as [`ExecLimits::unbounded`] (the default), [`ExecLimits::conservative`], or
+/// [`ExecLimits::audio_safe`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecLimits {
-    pub max_memory_bytes: usize,
-    pub wall_timeout: Duration,
-    pub max_output_bytes: usize,
-    pub max_processes: usize,
-    pub max_subshell_depth: usize,
+    /// Maximum Wasm linear memory bytes per guest store (`None` = Wasm32 spec 4 GiB ceiling only).
+    pub max_memory_bytes: Option<usize>,
+    /// Maximum wall-clock duration per invocation (`None` = run until completion or cancellation).
+    pub wall_timeout: Option<Duration>,
+    /// Maximum combined buffered stdout/stderr bytes (`None` = unlimited).
+    pub max_output_bytes: Option<usize>,
+    /// Maximum concurrent virtual processes (`None` = unlimited).
+    pub max_processes: Option<usize>,
+    /// Maximum subshell/nested-spawn depth (`None` = unlimited).
+    pub max_subshell_depth: Option<usize>,
+    /// Concurrent Wasm worker permits.
     pub worker_threads: usize,
 }
 
 impl Default for ExecLimits {
     fn default() -> Self {
-        Self {
-            max_memory_bytes: 256 * 1024 * 1024,
-            wall_timeout: Duration::from_secs(30),
-            max_output_bytes: 4 * 1024 * 1024,
-            max_processes: 64,
-            max_subshell_depth: 16,
-            worker_threads: 2,
-        }
+        Self::unbounded()
     }
 }
 
 impl ExecLimits {
+    /// No artificial RAM, timeout, output, process, or subshell depth caps.
+    ///
+    /// Note: standard 32-bit WebAssembly guests remain subject to the Wasm32 4 GiB linear memory
+    /// address space ceiling.
+    pub fn unbounded() -> Self {
+        Self {
+            max_memory_bytes: None,
+            wall_timeout: None,
+            max_output_bytes: None,
+            max_processes: None,
+            max_subshell_depth: None,
+            worker_threads: 4,
+        }
+    }
+
+    /// Opt-in balanced caps (256 MiB RAM, 30s timeout, 4 MiB output, 64 procs, depth 16).
+    pub fn conservative() -> Self {
+        Self {
+            max_memory_bytes: Some(256 * 1024 * 1024),
+            wall_timeout: Some(Duration::from_secs(30)),
+            max_output_bytes: Some(4 * 1024 * 1024),
+            max_processes: Some(64),
+            max_subshell_depth: Some(16),
+            worker_threads: 2,
+        }
+    }
+
     /// Conservative resource profile safe for host real-time audio & UI threads (e.g., Faber Studio).
     pub fn audio_safe() -> Self {
         Self {
-            max_memory_bytes: 128 * 1024 * 1024,
-            wall_timeout: Duration::from_secs(15),
-            max_output_bytes: 1024 * 1024,
-            max_processes: 32,
-            max_subshell_depth: 8,
+            max_memory_bytes: Some(128 * 1024 * 1024),
+            wall_timeout: Some(Duration::from_secs(15)),
+            max_output_bytes: Some(1024 * 1024),
+            max_processes: Some(32),
+            max_subshell_depth: Some(8),
             worker_threads: 1,
         }
+    }
+
+    /// Set or disable (`None`) the per-guest Wasm linear memory ceiling.
+    pub fn with_max_memory_bytes(mut self, limit: Option<usize>) -> Self {
+        self.max_memory_bytes = limit;
+        self
+    }
+
+    /// Set or disable (`None`) the per-invocation wall-clock timeout.
+    pub fn with_wall_timeout(mut self, limit: Option<Duration>) -> Self {
+        self.wall_timeout = limit;
+        self
+    }
+
+    /// Set or disable (`None`) the combined stdout/stderr capture limit.
+    pub fn with_max_output_bytes(mut self, limit: Option<usize>) -> Self {
+        self.max_output_bytes = limit;
+        self
+    }
+
+    /// Set or disable (`None`) the virtual process count limit.
+    pub fn with_max_processes(mut self, limit: Option<usize>) -> Self {
+        self.max_processes = limit;
+        self
+    }
+
+    /// Set or disable (`None`) the subshell/nested-spawn depth limit.
+    pub fn with_max_subshell_depth(mut self, limit: Option<usize>) -> Self {
+        self.max_subshell_depth = limit;
+        self
+    }
+
+    /// Set the number of concurrent Wasm worker permits.
+    pub fn with_worker_threads(mut self, threads: usize) -> Self {
+        self.worker_threads = threads.max(1);
+        self
     }
 }
 

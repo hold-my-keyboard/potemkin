@@ -453,11 +453,11 @@ fn default_limits(default_timeout_secs: u64) -> ExecLimits {
         .unwrap_or(default_timeout_secs)
         .max(1);
     ExecLimits {
-        max_memory_bytes: 512 * 1024 * 1024,
-        wall_timeout: Duration::from_secs(timeout_secs),
-        max_output_bytes: 16 * 1024 * 1024,
-        max_processes: 64,
-        max_subshell_depth: 8,
+        max_memory_bytes: Some(512 * 1024 * 1024),
+        wall_timeout: Some(Duration::from_secs(timeout_secs)),
+        max_output_bytes: Some(16 * 1024 * 1024),
+        max_processes: Some(64),
+        max_subshell_depth: Some(8),
         worker_threads: 4,
     }
 }

@@ -190,14 +190,17 @@ async fn execute_spawn(
     let remaining_parent = bridge
         .limits
         .wall_timeout
-        .saturating_sub(bridge.started_at.elapsed());
-    if remaining_parent.is_zero() {
+        .map(|limit| limit.saturating_sub(bridge.started_at.elapsed()));
+    if let Some(rem) = remaining_parent
+        && rem.is_zero()
+    {
         return Err(WASI_ETIMEDOUT);
     }
-    let effective_timeout = match req.timeout_ms {
-        Some(0) => return Err(WASI_ETIMEDOUT),
-        Some(ms) => Duration::from_millis(ms).min(remaining_parent),
-        None => remaining_parent,
+    let effective_timeout: Option<Duration> = match (req.timeout_ms, remaining_parent) {
+        (Some(0), _) => return Err(WASI_ETIMEDOUT),
+        (Some(ms), Some(rem)) => Some(Duration::from_millis(ms).min(rem)),
+        (Some(ms), None) => Some(Duration::from_millis(ms)),
+        (None, rem) => rem,
     };
 
     let child_depth = bridge.spawn_depth.saturating_add(1);
@@ -278,7 +281,12 @@ async fn execute_spawn(
         }
         let res = tokio::select! {
             _ = bridge.cancel.cancelled() => Err(RuntimeError::Cancelled),
-            _ = tokio::time::sleep(effective_timeout) => {
+            _ = async {
+                match effective_timeout {
+                    Some(d) => tokio::time::sleep(d).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
                 child_cancel.cancel();
                 Err(RuntimeError::Timeout)
             }
@@ -333,7 +341,12 @@ async fn execute_spawn(
             child_ctx.args = script_args;
             let res = tokio::select! {
                 _ = bridge.cancel.cancelled() => Err(RuntimeError::Cancelled),
-                _ = tokio::time::sleep(effective_timeout) => {
+                _ = async {
+                    match effective_timeout {
+                        Some(d) => tokio::time::sleep(d).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
                     child_cancel.cancel();
                     Err(RuntimeError::Timeout)
                 }
@@ -402,7 +415,12 @@ async fn execute_spawn(
 
             let exec_res = tokio::select! {
                 _ = bridge.cancel.cancelled() => Err(RuntimeError::Cancelled),
-                _ = tokio::time::sleep(effective_timeout) => {
+                _ = async {
+                    match effective_timeout {
+                        Some(d) => tokio::time::sleep(d).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
                     child_cancel.cancel();
                     Err(RuntimeError::Timeout)
                 }

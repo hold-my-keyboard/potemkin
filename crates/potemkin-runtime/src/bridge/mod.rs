@@ -130,12 +130,13 @@ impl CommandProvider for BridgeCommandProvider {
 
         // 3. Stage permitted VFS mounts into a per-invocation `TempDir` when enabled.
         let (staged_workspace, staged_cwd, translated_args) = if policy.stage_temp_dir {
+            let max_stage = ctx.limits.max_memory_bytes.unwrap_or(usize::MAX);
             let (workspace, staged_cwd) = StagedWorkspace::create(
                 &ctx.vfs,
                 &vfs_ctx,
                 &policy.allowed_vfs_mounts,
                 &ctx.cwd,
-                ctx.limits.max_memory_bytes,
+                max_stage,
             )?;
             let mut args = Vec::with_capacity(classified_args.len());
             for item in classified_args {
@@ -179,7 +180,11 @@ impl CommandProvider for BridgeCommandProvider {
         .map_err(|err| redact_runtime_error(err, &redactor))?;
 
         // 5. Read stdin from fd 0 (respecting cancellation).
-        let max_stdin_bytes = ctx.limits.max_memory_bytes.max(1024 * 1024);
+        let max_stdin_bytes = ctx
+            .limits
+            .max_memory_bytes
+            .map(|n| n.max(1024 * 1024))
+            .unwrap_or(64 * 1024 * 1024);
         let stdin = match read_stdin(&ctx.fd_table, &ctx.cancel, max_stdin_bytes).await {
             Ok(bytes) => bytes,
             Err(err) => {
@@ -189,7 +194,10 @@ impl CommandProvider for BridgeCommandProvider {
         };
 
         // 6. Execute bridge under timeout raced with cooperative cancellation.
-        let effective_timeout = policy.timeout.min(ctx.limits.wall_timeout);
+        let effective_timeout = match ctx.limits.wall_timeout {
+            Some(wt) => policy.timeout.min(wt),
+            None => policy.timeout,
+        };
         let invoke_outcome = tokio::select! {
             biased;
             () = ctx.cancel.cancelled() => Err(RuntimeError::Cancelled),
@@ -218,7 +226,10 @@ impl CommandProvider for BridgeCommandProvider {
         }
 
         // 8. Scrub & truncate stdout/stderr and write to fds 1 and 2.
-        let max_output = policy.max_output_bytes.min(ctx.limits.max_output_bytes);
+        let max_output = match ctx.limits.max_output_bytes {
+            Some(cap) => policy.max_output_bytes.min(cap),
+            None => policy.max_output_bytes,
+        };
         let scrubbed_stdout = redact_and_truncate_output(&output.stdout, &redactor, max_output);
         let scrubbed_stderr = redact_and_truncate_output(&output.stderr, &redactor, max_output);
 

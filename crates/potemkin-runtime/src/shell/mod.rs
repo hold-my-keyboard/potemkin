@@ -175,8 +175,10 @@ impl ShellEngine {
         drop(shell_ctx);
 
         let cancel = ctx.cancel.clone();
-        let timeout_dur = ctx.limits.wall_timeout;
-        let deadline = tokio::time::Instant::now() + timeout_dur;
+        let deadline = ctx
+            .limits
+            .wall_timeout
+            .and_then(|d| tokio::time::Instant::now().checked_add(d));
         let script_owned = script.to_owned();
 
         let registry_for_task = Arc::clone(&self.registry);
@@ -201,7 +203,12 @@ impl ShellEngine {
                 eval_handle.abort();
                 Err(RuntimeError::Cancelled)
             }
-            _ = tokio::time::sleep_until(deadline) => {
+            _ = async {
+                match deadline {
+                    Some(d) => tokio::time::sleep_until(d).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
                 cancel.cancel();
                 eval_handle.abort();
                 Err(RuntimeError::Timeout)
@@ -255,12 +262,12 @@ struct SharedOutputCapture {
 struct CaptureInner {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
-    max_bytes: usize,
+    max_bytes: Option<usize>,
     truncated: bool,
 }
 
 impl SharedOutputCapture {
-    fn new(max_bytes: usize, delta_cb: Option<OutputDeltaCallback>) -> Self {
+    fn new(max_bytes: Option<usize>, delta_cb: Option<OutputDeltaCallback>) -> Self {
         Self {
             inner: Arc::new(Mutex::new(CaptureInner {
                 stdout: Vec::new(),
@@ -278,15 +285,24 @@ impl SharedOutputCapture {
         }
         let mut slice_copy = None;
         if let Ok(mut guard) = self.inner.lock() {
-            let total = guard.stdout.len().saturating_add(guard.stderr.len());
-            let rem = guard.max_bytes.saturating_sub(total);
-            if rem == 0 {
-                guard.truncated = true;
-            } else {
-                let take = data.len().min(rem);
-                if take < data.len() {
-                    guard.truncated = true;
+            let take = match guard.max_bytes {
+                Some(cap) => {
+                    let total = guard.stdout.len().saturating_add(guard.stderr.len());
+                    let rem = cap.saturating_sub(total);
+                    if rem == 0 {
+                        guard.truncated = true;
+                        0
+                    } else {
+                        let t = data.len().min(rem);
+                        if t < data.len() {
+                            guard.truncated = true;
+                        }
+                        t
+                    }
                 }
+                None => data.len(),
+            };
+            if take > 0 {
                 let slice = &data[..take];
                 match channel {
                     OutputChannel::Stdout => guard.stdout.extend_from_slice(slice),
@@ -383,14 +399,22 @@ impl ShellSession {
             Arc::clone(&drain_stop),
         );
 
-        let timeout_dur = self.state.limits.wall_timeout;
-        let deadline = tokio::time::Instant::now() + timeout_dur;
+        let deadline = self
+            .state
+            .limits
+            .wall_timeout
+            .and_then(|d| tokio::time::Instant::now().checked_add(d));
         let cancel = self.state.cancel.clone();
         let session_reg = Arc::clone(&self.state.registry);
 
         let res = tokio::select! {
             _ = cancel.cancelled() => Err(RuntimeError::Cancelled),
-            _ = tokio::time::sleep_until(deadline) => {
+            _ = async {
+                match deadline {
+                    Some(d) => tokio::time::sleep_until(d).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
                 cancel.cancel();
                 Err(RuntimeError::Timeout)
             }
@@ -466,7 +490,7 @@ async fn finish_capture_drains(
     stdout_drain: Option<JoinHandle<()>>,
     stderr_drain: Option<JoinHandle<()>>,
     stop_notify: &Notify,
-    deadline: tokio::time::Instant,
+    deadline: Option<tokio::time::Instant>,
     cancel: &CancellationToken,
     foreground_ok: bool,
 ) {
@@ -492,7 +516,12 @@ async fn finish_capture_drains(
             _ = cancel.cancelled() => {
                 handle.abort();
             }
-            _ = tokio::time::sleep_until(deadline) => {
+            _ = async {
+                match deadline {
+                    Some(d) => tokio::time::sleep_until(d).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
                 handle.abort();
             }
         }

@@ -489,7 +489,7 @@ async fn proc_bridge_enforces_limits_timeout_cancellation_and_errors() {
 
     // 1. max_processes = 1 rejects nested spawn (-EAGAIN = -6)
     let limits_p1 = ExecLimits {
-        max_processes: 1,
+        max_processes: Some(1),
         ..ExecLimits::audio_safe()
     };
     let ctx_p1 = make_ctx(
@@ -508,8 +508,8 @@ async fn proc_bridge_enforces_limits_timeout_cancellation_and_errors() {
 
     // 2. max_processes = 2, max_subshell_depth = 1 allows 1 child, rejects grandchild
     let limits_p2 = ExecLimits {
-        max_processes: 2,
-        max_subshell_depth: 1,
+        max_processes: Some(2),
+        max_subshell_depth: Some(1),
         ..ExecLimits::audio_safe()
     };
     let ctx_p2 = make_ctx(
@@ -550,7 +550,7 @@ async fn proc_bridge_enforces_limits_timeout_cancellation_and_errors() {
 
     // 3. wall_timeout preempts spinning child Wasm (-ETIMEDOUT = -73)
     let limits_to = ExecLimits {
-        wall_timeout: Duration::from_millis(80),
+        wall_timeout: Some(Duration::from_millis(80)),
         ..ExecLimits::audio_safe()
     };
     let ctx_to = make_ctx(

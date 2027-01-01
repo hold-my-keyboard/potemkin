@@ -971,7 +971,7 @@ async fn in_mount_symlinks_stage_and_resolve_while_byte_cap_enforced() {
     // Staging byte cap enforcement (exceeding `max_memory_bytes` fails with BridgeDenied).
     vfs_write_file(&*workspace, "/big.bin", &vec![b'x'; 4096]);
     let mut cap_ctx = make_ctx(vfs, vault, VfsPath::new("/workspace").unwrap(), vec![]);
-    cap_ctx.limits.max_memory_bytes = 2048;
+    cap_ctx.limits.max_memory_bytes = Some(2048);
     assert!(matches!(
         provider.execute(cap_ctx).await,
         Err(RuntimeError::BridgeDenied(_))

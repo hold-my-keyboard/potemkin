@@ -337,6 +337,16 @@ impl Default for MemoryMount {
 }
 
 impl MemoryMount {
+    /// Create an unbounded in-memory mount with no artificial byte or inode quota.
+    pub fn unbounded() -> Self {
+        Self::unbounded_with_type("potemkin-memfs")
+    }
+
+    /// Create an unbounded in-memory mount with a custom synthetic filesystem type label.
+    pub fn unbounded_with_type(fs_type: impl Into<String>) -> Self {
+        Self::with_quotas_and_type(u64::MAX, u64::MAX, fs_type)
+    }
+
     pub fn new() -> Self {
         Self::with_quotas(DEFAULT_MAX_BYTES, DEFAULT_MAX_INODES)
     }

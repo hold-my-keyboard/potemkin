@@ -14,7 +14,8 @@ Potemkin is a **working early release (`v0.1.0`)**, built and tested on Linux. H
 
 ### What works today
 - **Modular 8-crate Rust workspace** (Edition 2024, zero `unsafe` in workspace crates, zero `.unwrap()`/`.expect()`/`panic!()` in non-test library `src/`).
-- **Virtual Linux filesystem (`potemkin-vfs`):** In-memory root, `/home/<user>`, `/tmp`, `/etc`, synthetic `/proc`, `/sys`, and `/dev`, passwordless fake `sudo`, portable in-memory `snapshot`/`restore`, and optional confined host directory mounts (`ReadOnly` / `ReadWrite` via `cap-std`). Read-only mounts stay read-only even under virtual `uid=0`.
+- **Virtual Linux filesystem (`potemkin-vfs`):** Confined disk-backed sandboxes (`.sandbox_dir(...)` / `--sandbox-dir` puts `/home/<user>`, `/tmp`, `/var`, and `/workspace` straight on your SSD so huge files use zero RAM and persist across sessions) or optional unbounded in-memory mode, synthetic `/proc`, `/sys`, and `/dev`, passwordless fake `sudo`, portable in-memory `snapshot`/`restore`, and arbitrary confined host mounts (`ReadOnly` / `ReadWrite` via `cap-std`). Read-only mounts stay read-only even under virtual `uid=0`.
+- **100% configurable limits (off by default):** Every resource cap (`max_memory_bytes`, `wall_timeout`, `max_output_bytes`, `max_processes`, `max_subshell_depth`, in-memory quotas) is `Option<...>` and defaults to **`None` (unbounded)**. Enable only the caps you want via builder setters, CLI flags, or presets like `ExecLimits::audio_safe()` / `ExecLimits::conservative()`. *(Note: standard 32-bit Wasm guests still have the WebAssembly spec 4 GiB per-process linear memory limit.)*
 - **Network firewall (`potemkin-net`):** Default-deny outbound policy with domain/CIDR allowlists, post-DNS IP pinning (blocks SSRF and DNS rebinding), redirect-hop checks, byte/rate limits, and audit events.
 - **Secrets & vault (`potemkin-vault`):** Never inherits raw host `std::env`. Supports tiered env config (synthetic Linux defaults → global Potemkin profile → per-sandbox overrides), a real per-sandbox KV/secret store, optional at-rest encryption (`Argon2id` + `XChaCha20-Poly1305`), opaque `ProtectedSecret` handles reconstructed only at approved host boundaries, and a streaming redactor that scrubs raw/base64/URL/hex/JSON-escaped secrets from every output going back to the AI.
 - **Wasmtime runtime, shell & host bridges (`potemkin-runtime`):** Wasmtime (`wasm32-wasip1` / `wasm32-wasip2`) with `.cwasm` caching, memory ceilings, epoch-interruption timeouts, an async `brush-parser`-backed Bash/POSIX shell with virtual PIDs/pipes/redirects, Python `subprocess` & network host bridges, and opt-in `/usr/bin` host command bridges (`ExternalBinaryBridge`, `FaberRpcBridge`, `BlenderBridge`).
@@ -61,8 +62,8 @@ potemkin-tui (demo 4-pane terminal app + LLM harness + vault unlock)
 # Interactive 4-pane TUI (mock LLM by default; offline network unless --allow-host is passed)
 cargo run -p potemkin-tui -- --pack coreutils,text,python3
 
-# One-shot bash script inside the sandbox with a read-only mounted host folder
-cargo run -p potemkin-tui -- --workspace ./my-data --ro-mount --pack coreutils,python3 \
+# One-shot bash script using a disk-backed sandbox dir (zero RAM file storage, persists on SSD)
+cargo run -p potemkin-tui -- --sandbox-dir ./my-sandbox --pack coreutils,python3 \
   exec "ls -la /workspace && python3 -c 'print(2 + 2)'"
 ```
 
@@ -70,13 +71,15 @@ Pass `--provider openai` (or `anthropic` / `local`) with `--api-key-env <VAR>` t
 
 ### Embed in a Rust app (e.g. `fluers` / Faber Studio)
 ```rust
-use potemkin::{ExecLimits, NetworkPresets, Potemkin};
+use potemkin::{NetworkPresets, Potemkin};
 
 let session = Potemkin::builder()
     .user("faber")
-    .limits(ExecLimits::audio_safe())
+    .sandbox_dir("./sandboxes/faber-01") // /home, /tmp, /var, /workspace straight on disk
     .network(NetworkPresets::offline())
     .mount_ro("/samples", "./samples")
+    // All limits default to unbounded (`None`); opt in if you want caps:
+    // .limits(ExecLimits::audio_safe())
     .build()
     .await?;
 

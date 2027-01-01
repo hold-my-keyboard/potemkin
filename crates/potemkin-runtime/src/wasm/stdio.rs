@@ -32,12 +32,12 @@ pub(crate) struct BoundedCapture {
 struct CaptureState {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
-    max_bytes: usize,
+    max_bytes: Option<usize>,
     truncated: bool,
 }
 
 impl BoundedCapture {
-    pub(crate) fn new(max_bytes: usize, delta_cb: Option<OutputDeltaCallback>) -> Self {
+    pub(crate) fn new(max_bytes: Option<usize>, delta_cb: Option<OutputDeltaCallback>) -> Self {
         Self {
             inner: Arc::new(Mutex::new(CaptureState {
                 stdout: Vec::new(),
@@ -55,15 +55,24 @@ impl BoundedCapture {
         }
         let mut emitted_slice: Option<Vec<u8>> = None;
         if let Ok(mut guard) = self.inner.lock() {
-            let current_total = guard.stdout.len().saturating_add(guard.stderr.len());
-            let remaining = guard.max_bytes.saturating_sub(current_total);
-            if remaining == 0 {
-                guard.truncated = true;
-            } else {
-                let take = data.len().min(remaining);
-                if take < data.len() {
-                    guard.truncated = true;
+            let take = match guard.max_bytes {
+                Some(cap) => {
+                    let current_total = guard.stdout.len().saturating_add(guard.stderr.len());
+                    let remaining = cap.saturating_sub(current_total);
+                    if remaining == 0 {
+                        guard.truncated = true;
+                        0
+                    } else {
+                        let t = data.len().min(remaining);
+                        if t < data.len() {
+                            guard.truncated = true;
+                        }
+                        t
+                    }
                 }
+                None => data.len(),
+            };
+            if take > 0 {
                 let slice = &data[..take];
                 match channel {
                     OutputChannel::Stdout => guard.stdout.extend_from_slice(slice),

@@ -546,7 +546,7 @@ async fn mid_pipeline_cancellation_and_wall_timeout_preemption() {
 
     // 2. Wall timeout preemption across pipeline containing infinite Wasm stage
     let timeout_limits = ExecLimits {
-        wall_timeout: Duration::from_millis(90),
+        wall_timeout: Some(Duration::from_millis(90)),
         ..ExecLimits::default()
     };
     let TestHarness {

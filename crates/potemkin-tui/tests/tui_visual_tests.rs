@@ -168,7 +168,7 @@ fn shared_cwasm_cache() -> &'static Path {
 
 async fn build_ws_session(ws: &Path, ro_mount: bool, with_python: bool) -> Arc<PotemkinSession> {
     let limits = ExecLimits {
-        wall_timeout: Duration::from_secs(60),
+        wall_timeout: Some(Duration::from_secs(60)),
         ..ExecLimits::audio_safe()
     };
     let mut builder = Potemkin::builder()
@@ -888,6 +888,13 @@ async fn interactive_vault_passphrase_modal_masking_error_and_unlock() {
         base_url: None,
         api_key_env: None,
         audio_safe: true,
+        sandbox_dir: None,
+        max_memory_mb: None,
+        timeout_secs: None,
+        max_output_mb: None,
+        max_processes: None,
+        max_subshell_depth: None,
+        worker_threads: None,
         command: None,
     };
 

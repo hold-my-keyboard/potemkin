@@ -56,6 +56,28 @@ pub struct Cli {
     /// Enforce conservative audio/UI-safe execution limits (`ExecLimits::audio_safe()`).
     #[arg(long)]
     pub audio_safe: bool,
+    /// Back `/home/<user>`, `/tmp`, `/var`, and `/workspace` directly on a real host directory
+    /// (zero RAM storage for files, persists across sessions).
+    #[arg(long = "sandbox-dir")]
+    pub sandbox_dir: Option<PathBuf>,
+    /// Optional per-guest Wasm linear memory limit in MiB (default: unbounded up to Wasm32 4 GiB).
+    #[arg(long = "max-memory-mb")]
+    pub max_memory_mb: Option<usize>,
+    /// Optional wall-clock command timeout in seconds (default: unbounded).
+    #[arg(long = "timeout-secs")]
+    pub timeout_secs: Option<u64>,
+    /// Optional combined stdout/stderr capture limit in MiB (default: unbounded).
+    #[arg(long = "max-output-mb")]
+    pub max_output_mb: Option<usize>,
+    /// Optional maximum concurrent virtual processes (default: unbounded).
+    #[arg(long = "max-processes")]
+    pub max_processes: Option<usize>,
+    /// Optional maximum subshell nesting depth (default: unbounded).
+    #[arg(long = "max-subshell-depth")]
+    pub max_subshell_depth: Option<usize>,
+    /// Number of concurrent Wasm worker permits.
+    #[arg(long = "worker-threads")]
+    pub worker_threads: Option<usize>,
     #[command(subcommand)]
     pub command: Option<CliCommand>,
 }
@@ -207,12 +229,34 @@ pub async fn build_session_from_cli(
         builder = builder.network(NetworkPresets::allow_domains(&cli.allow_hosts));
     }
 
-    let limits = if cli.audio_safe {
+    let mut limits = if cli.audio_safe {
         ExecLimits::audio_safe()
     } else {
-        ExecLimits::default()
+        ExecLimits::unbounded()
     };
+    if let Some(mb) = cli.max_memory_mb {
+        limits.max_memory_bytes = Some(mb.saturating_mul(1024 * 1024));
+    }
+    if let Some(secs) = cli.timeout_secs {
+        limits.wall_timeout = Some(std::time::Duration::from_secs(secs));
+    }
+    if let Some(mb) = cli.max_output_mb {
+        limits.max_output_bytes = Some(mb.saturating_mul(1024 * 1024));
+    }
+    if let Some(p) = cli.max_processes {
+        limits.max_processes = Some(p);
+    }
+    if let Some(d) = cli.max_subshell_depth {
+        limits.max_subshell_depth = Some(d);
+    }
+    if let Some(w) = cli.worker_threads {
+        limits.worker_threads = w.max(1);
+    }
     builder = builder.limits(limits);
+
+    if let Some(dir) = &cli.sandbox_dir {
+        builder = builder.sandbox_dir(dir);
+    }
 
     if cli.packs.is_empty() {
         if pack_exists_on_disk("coreutils") {
@@ -539,5 +583,51 @@ mod tests {
         assert!(!unlocked.is_locked());
         let env = unlocked.get_guest_env().unwrap();
         assert_eq!(env.get("GREETING").map(String::as_str), Some("hello"));
+    }
+
+    #[tokio::test]
+    async fn sandbox_dir_and_limit_override_flags_work() {
+        let dir = TempDir::new().unwrap();
+        let sb_root = dir.path().join("disk-sb");
+
+        let cli = Cli::try_parse_from([
+            "potemkin-tui",
+            "--sandbox-dir",
+            sb_root.to_str().unwrap(),
+            "--max-memory-mb",
+            "512",
+            "--timeout-secs",
+            "120",
+            "--max-output-mb",
+            "16",
+            "--max-processes",
+            "128",
+            "--max-subshell-depth",
+            "32",
+            "--worker-threads",
+            "4",
+        ])
+        .unwrap();
+
+        let session = build_session_from_cli(&cli, None).await.unwrap();
+        assert_eq!(session.limits().max_memory_bytes, Some(512 * 1024 * 1024));
+        assert_eq!(
+            session.limits().wall_timeout,
+            Some(std::time::Duration::from_secs(120))
+        );
+        assert_eq!(session.limits().max_output_bytes, Some(16 * 1024 * 1024));
+        assert_eq!(session.limits().max_processes, Some(128));
+        assert_eq!(session.limits().max_subshell_depth, Some(32));
+        assert_eq!(session.limits().worker_threads, 4);
+
+        let out = session
+            .exec_bash("echo persisted > /tmp/big_work.txt")
+            .await
+            .unwrap();
+        assert!(out.status.is_success());
+        assert_eq!(
+            std::fs::read_to_string(sb_root.join("tmp").join("big_work.txt")).unwrap(),
+            "persisted\n"
+        );
     }
 }

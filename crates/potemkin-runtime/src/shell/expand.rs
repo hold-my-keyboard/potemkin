@@ -416,10 +416,15 @@ async fn eval_command_substitution(
     let drain_task = tokio::spawn(async move {
         let mut buf = Vec::new();
         while let Some(chunk) = pipe_rx.read().await {
-            let remaining = max_bytes.saturating_sub(buf.len());
-            if remaining > 0 {
-                let take = chunk.len().min(remaining);
-                buf.extend_from_slice(&chunk[..take]);
+            match max_bytes {
+                Some(cap) => {
+                    let remaining = cap.saturating_sub(buf.len());
+                    if remaining > 0 {
+                        let take = chunk.len().min(remaining);
+                        buf.extend_from_slice(&chunk[..take]);
+                    }
+                }
+                None => buf.extend_from_slice(&chunk),
             }
         }
         buf

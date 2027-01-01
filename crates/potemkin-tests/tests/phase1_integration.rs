@@ -447,7 +447,10 @@ async fn faux_linux_telemetry_rw_ro_erofs_and_zero_env_leak_on_wasip1_and_wasip2
     let guests = compile_phase1_guests();
     let limits = ExecLimits::audio_safe();
     let telemetry = Arc::new(RuntimeTelemetryProvider::new(&limits));
-    assert_eq!(telemetry.memory_limits().0, limits.max_memory_bytes as u64);
+    assert_eq!(
+        telemetry.memory_limits().0,
+        limits.max_memory_bytes.unwrap() as u64
+    );
     assert_eq!(telemetry.cpu_count(), 1);
 
     let engine = WasmEngine::new().unwrap();
@@ -491,7 +494,7 @@ async fn faux_linux_telemetry_rw_ro_erofs_and_zero_env_leak_on_wasip1_and_wasip2
         assert!(proc_mounts.contains("/workspace"));
         assert!(proc_mounts.contains("/ro"));
         let proc_meminfo = read_vfs_file(&vfs, &root_proc_ctx, "/proc/meminfo");
-        let expected_kb = (limits.max_memory_bytes as u64) / 1024;
+        let expected_kb = (limits.max_memory_bytes.unwrap() as u64) / 1024;
         assert!(
             proc_meminfo.contains("MemTotal:")
                 && proc_meminfo.contains(&format!("{expected_kb} kB")),

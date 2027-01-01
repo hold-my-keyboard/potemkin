@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **Unbounded, 100% configurable `ExecLimits` by default:** Every cap (`max_memory_bytes`, `wall_timeout`, `max_output_bytes`, `max_processes`, `max_subshell_depth`) is now `Option<...>` and defaults to `None` (no artificial walls unless the embedder opts in via fluent setters, CLI flags, `ExecLimits::conservative()`, or `ExecLimits::audio_safe()`).
+- **First-class disk-backed sandbox directories (`SandboxStorage::DiskBacked`):** Added `.sandbox_dir(path)` on `PotemkinBuilder`, `--sandbox-dir <PATH>` on `potemkin-tui`, and unbounded `MemoryMount` defaults when using `SandboxStorage::InMemory` so large temp files/models/audio go straight to disk with zero RAM storage and persist cleanly across sessions.
+- **Per-limit CLI overrides in `potemkin-tui`:** Added `--max-memory-mb`, `--timeout-secs`, `--max-output-mb`, `--max-processes`, `--max-subshell-depth`, and `--worker-threads`.
+
 ### Planned
 - Wire and run the upstream **Oils (`oils-for-unix`)** Bash/POSIX spec suite (~2,000+ cases) and **GNU Bash `tests/run-all`** inside Potemkin.
 - Wire and run upstream **GNU coreutils / `uutils`**, **GNU `grep`/`sed`/`awk`/`findutils`**, and **`jq`** test suites inside Potemkin.

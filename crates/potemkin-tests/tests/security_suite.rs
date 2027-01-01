@@ -843,7 +843,7 @@ async fn resource_exhaustion_cpu_spin_oom_fork_bomb_pipe_and_flood() {
 
     // (a) Shell CPU spin loop -> RuntimeError::Timeout
     let spin_limits = ExecLimits {
-        wall_timeout: Duration::from_millis(80),
+        wall_timeout: Some(Duration::from_millis(80)),
         ..ExecLimits::default()
     };
     let (shell_spin, ctx_spin, _, _) = make_sandbox(
@@ -889,8 +889,8 @@ async fn resource_exhaustion_cpu_spin_oom_fork_bomb_pipe_and_flood() {
 
     // (c) Wasm (wasip1 & wasip2) memory bomb -> RuntimeError::MemoryLimit (or clean non-zero trap)
     let oom_limits = ExecLimits {
-        max_memory_bytes: 32 * 1024 * 1024,
-        wall_timeout: Duration::from_secs(10),
+        max_memory_bytes: Some(32 * 1024 * 1024),
+        wall_timeout: Some(Duration::from_secs(10)),
         ..ExecLimits::default()
     };
     let (_, ctx_oom, _, _) = make_sandbox(
@@ -920,9 +920,9 @@ async fn resource_exhaustion_cpu_spin_oom_fork_bomb_pipe_and_flood() {
 
     // (d) Subshell / fork bomb -> RuntimeError::ProcessLimit
     let fork_limits = ExecLimits {
-        max_processes: 8,
-        max_subshell_depth: 4,
-        wall_timeout: Duration::from_secs(3),
+        max_processes: Some(8),
+        max_subshell_depth: Some(4),
+        wall_timeout: Some(Duration::from_secs(3)),
         ..ExecLimits::default()
     };
     let (shell_fork, ctx_fork, _, _) = make_sandbox(
@@ -968,8 +968,8 @@ async fn resource_exhaustion_cpu_spin_oom_fork_bomb_pipe_and_flood() {
     //        without backpressure deadlock.
     //     2) Early consumer close (broken pipe) terminates fast without hanging.
     let pipe_limits = ExecLimits {
-        wall_timeout: Duration::from_secs(5),
-        max_output_bytes: 256 * 1024,
+        wall_timeout: Some(Duration::from_secs(5)),
+        max_output_bytes: Some(256 * 1024),
         ..ExecLimits::default()
     };
     let (shell_pipe, ctx_pipe, _, _) = make_sandbox(
@@ -1045,8 +1045,8 @@ async fn resource_exhaustion_cpu_spin_oom_fork_bomb_pipe_and_flood() {
     // (f) Huge stdout flood -> truncated == true, bounded <= max_output_bytes.
     let cap_bytes = 512;
     let flood_limits = ExecLimits {
-        max_output_bytes: cap_bytes,
-        wall_timeout: Duration::from_secs(5),
+        max_output_bytes: Some(cap_bytes),
+        wall_timeout: Some(Duration::from_secs(5)),
         ..ExecLimits::default()
     };
     let (shell_flood, ctx_flood, _, _) = make_sandbox(
@@ -1082,7 +1082,7 @@ async fn resource_exhaustion_cpu_spin_oom_fork_bomb_pipe_and_flood() {
         let (py_to, py_to_ctx, _) = make_python_sandbox(
             &dist_dir,
             ExecLimits {
-                wall_timeout: Duration::from_millis(150),
+                wall_timeout: Some(Duration::from_millis(150)),
                 ..ExecLimits::default()
             },
             Arc::new(potemkin_net::DefaultDenyPolicy::new()),
@@ -1097,8 +1097,8 @@ async fn resource_exhaustion_cpu_spin_oom_fork_bomb_pipe_and_flood() {
         let (py_oom, py_oom_ctx, _) = make_python_sandbox(
             &dist_dir,
             ExecLimits {
-                max_memory_bytes: 64 * 1024 * 1024,
-                wall_timeout: Duration::from_secs(10),
+                max_memory_bytes: Some(64 * 1024 * 1024),
+                wall_timeout: Some(Duration::from_secs(10)),
                 ..ExecLimits::default()
             },
             Arc::new(potemkin_net::DefaultDenyPolicy::new()),

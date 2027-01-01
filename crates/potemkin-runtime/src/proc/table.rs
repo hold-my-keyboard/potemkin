@@ -111,7 +111,9 @@ impl VirtualProcessTable {
         subshell_depth: usize,
         limits: &ExecLimits,
     ) -> Result<u32, RuntimeError> {
-        if subshell_depth > limits.max_subshell_depth {
+        if let Some(max_depth) = limits.max_subshell_depth
+            && subshell_depth > max_depth
+        {
             return Err(RuntimeError::ProcessLimit);
         }
 
@@ -127,7 +129,9 @@ impl VirtualProcessTable {
                 .processes
                 .write()
                 .map_err(|_| RuntimeError::Io(std::io::Error::other("process table poisoned")))?;
-            if guard.len() >= limits.max_processes.max(1) {
+            if let Some(max_procs) = limits.max_processes
+                && guard.len() >= max_procs.max(1)
+            {
                 return Err(RuntimeError::ProcessLimit);
             }
             let pid = self.next_pid.fetch_add(1, Ordering::Relaxed);
@@ -202,7 +206,9 @@ impl VirtualProcessTable {
                 .write()
                 .map_err(|_| RuntimeError::Io(std::io::Error::other("process table poisoned")))?;
             if preferred_pid != 0 && !guard.contains_key(&preferred_pid) {
-                if guard.len() >= limits.max_processes.max(1) {
+                if let Some(max_procs) = limits.max_processes
+                    && guard.len() >= max_procs.max(1)
+                {
                     return Err(RuntimeError::ProcessLimit);
                 }
                 let _ = self
