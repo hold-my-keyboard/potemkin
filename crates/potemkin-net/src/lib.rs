@@ -1,6 +1,7 @@
 //! Network policy enforcement, SSRF guards, traffic governance, and IP-pinned HTTP/TLS mediation.
 
 mod governance;
+#[cfg(feature = "native-http")]
 mod http_client;
 mod policy;
 mod ssrf;
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+#[cfg(feature = "native-http")]
 pub use http_client::{DnsResolver, HttpClient, HttpResponse};
 pub use policy::{
     AllowlistPolicy, NetAuditSink, PolicyEngine, PolicyRule, RecordingAuditSink, RuleAction,

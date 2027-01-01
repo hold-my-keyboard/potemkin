@@ -13,6 +13,7 @@ default = ["coreutils", "harness"]
 coreutils = []
 python = []
 audio = []
+system-audio = ["potemkin-audio/cpal-backend"]
 ffmpeg = []
 vault-crypto = []
 harness = []
@@ -21,6 +22,7 @@ embed-python = []
 embed-audio = []
 
 [dependencies]
+potemkin-audio = { version = "0.1.0", path = "../potemkin-audio", default-features = false }
 potemkin-harness = { version = "0.1.0", path = "../potemkin-harness" }
 potemkin-net = { version = "0.1.0", path = "../potemkin-net" }
 potemkin-packs = { version = "0.1.0", path = "../potemkin-packs" }

@@ -1,0 +1,23 @@
+[package]
+name = "potemkin-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Policy-gated host audio I/O (cpal desktop backend, capture/null backends, and pure-Rust WAV helpers) for Potemkin"
+
+[features]
+default = ["cpal-backend"]
+cpal-backend = ["dep:cpal"]
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpal = { workspace = true, optional = true }
+tracing.workspace = true
+
+[lints]
+workspace = true

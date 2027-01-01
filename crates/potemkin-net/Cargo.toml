@@ -7,21 +7,35 @@ repository.workspace = true
 rust-version.workspace = true
 description = "Default-deny host network policy engine, SSRF-guarded HTTP client, and secret-injection mediation for Potemkin"
 
+[features]
+default = ["native-http"]
+native-http = [
+  "dep:http",
+  "dep:http-body-util",
+  "dep:hyper",
+  "dep:hyper-util",
+  "dep:rustls",
+  "dep:rustls-pki-types",
+  "dep:tokio",
+  "dep:tokio-rustls",
+  "dep:webpki-roots",
+]
+
 [dependencies]
 async-trait.workspace = true
-http.workspace = true
-http-body-util.workspace = true
-hyper.workspace = true
-hyper-util.workspace = true
+http = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true }
 ipnet.workspace = true
-rustls.workspace = true
-rustls-pki-types.workspace = true
+rustls = { workspace = true, optional = true }
+rustls-pki-types = { workspace = true, optional = true }
 serde.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
-tokio-rustls.workspace = true
+tokio = { workspace = true, optional = true }
+tokio-rustls = { workspace = true, optional = true }
 url.workspace = true
-webpki-roots.workspace = true
+webpki-roots = { workspace = true, optional = true }
 zeroize.workspace = true
 
 [lints]

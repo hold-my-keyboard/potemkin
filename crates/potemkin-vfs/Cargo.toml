@@ -7,8 +7,12 @@ repository.workspace = true
 rust-version.workspace = true
 description = "Virtual POSIX filesystem with in-memory root, capability-confined host mounts, and synthetic /proc, /sys, /dev for Potemkin"
 
+[features]
+default = ["host-fs"]
+host-fs = ["dep:cap-std"]
+
 [dependencies]
-cap-std.workspace = true
+cap-std = { workspace = true, optional = true }
 serde.workspace = true
 thiserror.workspace = true
 

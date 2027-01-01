@@ -1,15 +1,20 @@
 //! Traffic governance: session TX/RX quotas, token-bucket rate limiter, and socket permits (Phase 1 `P1.9`).
 
+#[cfg(feature = "native-http")]
 use std::sync::Arc;
+#[cfg(feature = "native-http")]
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(feature = "native-http")]
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+#[cfg(feature = "native-http")]
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::{NetError, NetLimits};
 
 /// Returns the current wall-clock Unix timestamp in milliseconds.
+#[cfg(feature = "native-http")]
 pub(crate) fn now_timestamp_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -17,12 +22,19 @@ pub(crate) fn now_timestamp_ms() -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(not(feature = "native-http"))]
+pub(crate) fn now_timestamp_ms() -> u64 {
+    0
+}
+
+#[cfg(feature = "native-http")]
 #[derive(Debug)]
 struct TokenBucketState {
     tokens: f64,
     last_refill: Instant,
 }
 
+#[cfg(feature = "native-http")]
 #[derive(Debug)]
 struct TokenBucket {
     requests_per_sec: u32,
@@ -30,6 +42,7 @@ struct TokenBucket {
     state: Mutex<TokenBucketState>,
 }
 
+#[cfg(feature = "native-http")]
 impl TokenBucket {
     fn new(requests_per_sec: u32, burst: u32) -> Self {
         let capacity = f64::from(burst);
@@ -62,6 +75,7 @@ impl TokenBucket {
 }
 
 /// Shared traffic governance state enforcing byte quotas, rate limits, and socket concurrency.
+#[cfg(feature = "native-http")]
 #[derive(Debug)]
 pub(crate) struct TrafficGovernance {
     limits: NetLimits,
@@ -71,7 +85,16 @@ pub(crate) struct TrafficGovernance {
     socket_semaphore: Arc<Semaphore>,
 }
 
+#[cfg(not(feature = "native-http"))]
+#[derive(Debug)]
+pub(crate) struct TrafficGovernance {
+    limits: NetLimits,
+    tx_bytes: AtomicU64,
+    rx_bytes: AtomicU64,
+}
+
 impl TrafficGovernance {
+    #[cfg(feature = "native-http")]
     pub(crate) fn new(limits: NetLimits) -> Self {
         let rate_limiter = TokenBucket::new(limits.requests_per_sec, limits.burst);
         let socket_semaphore = Arc::new(Semaphore::new(limits.max_concurrent_sockets));
@@ -84,10 +107,31 @@ impl TrafficGovernance {
         }
     }
 
+    #[cfg(not(feature = "native-http"))]
+    pub(crate) fn new(limits: NetLimits) -> Self {
+        Self {
+            limits,
+            tx_bytes: AtomicU64::new(0),
+            rx_bytes: AtomicU64::new(0),
+        }
+    }
+
+    #[cfg(feature = "native-http")]
     pub(crate) fn try_acquire_rate_limit(&self) -> Result<(), NetError> {
         self.rate_limiter.try_acquire()
     }
 
+    #[cfg(not(feature = "native-http"))]
+    pub(crate) fn try_acquire_rate_limit(&self) -> Result<(), NetError> {
+        Ok(())
+    }
+
+    #[cfg(not(feature = "native-http"))]
+    pub(crate) fn try_acquire_socket(&self) -> Result<(), NetError> {
+        Ok(())
+    }
+
+    #[cfg(feature = "native-http")]
     pub(crate) fn try_acquire_socket(&self) -> Result<OwnedSemaphorePermit, NetError> {
         Arc::clone(&self.socket_semaphore)
             .try_acquire_owned()

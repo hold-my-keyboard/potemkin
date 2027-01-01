@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "Provider-agnostic AI tool definitions, streaming event bus, and session management for Potemkin"
 
 [dependencies]
+potemkin-audio = { version = "0.1.0", path = "../potemkin-audio", default-features = false }
 potemkin-net = { version = "0.1.0", path = "../potemkin-net" }
 potemkin-packs = { version = "0.1.0", path = "../potemkin-packs" }
 potemkin-runtime = { version = "0.1.0", path = "../potemkin-runtime" }

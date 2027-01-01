@@ -9,6 +9,13 @@ use potemkin_vault::EnvPolicy;
 use thiserror::Error;
 use tokio::sync::broadcast;
 
+#[cfg(all(feature = "system-audio", not(target_arch = "wasm32")))]
+pub use potemkin_audio::CpalAudioBackend;
+pub use potemkin_audio::{
+    AudioBackend, AudioDeviceInfo, AudioDeviceKind, AudioError, AudioPolicy, AudioStreamSpec,
+    CaptureAudioBackend, CapturedAudioClip, NullAudioBackend, PlaybackStats, decode_wav,
+    encode_wav, generate_sine_wave,
+};
 pub use potemkin_harness::{
     ExecEvent, HarnessError, HarnessSession, MountKind, MountSpec, SandboxStorage, SessionConfig,
     ToolDefinition,
@@ -198,6 +205,8 @@ pub struct PotemkinBuilder {
     pack_presets: Vec<Pack>,
     cache_dir: Option<PathBuf>,
     host_bridges: BTreeMap<String, Arc<dyn HostCommandBridge>>,
+    audio_backend: Option<Arc<dyn AudioBackend>>,
+    audio_policy: AudioPolicy,
 }
 
 impl Default for PotemkinBuilder {
@@ -223,6 +232,8 @@ impl PotemkinBuilder {
             pack_presets: Vec::new(),
             cache_dir: None,
             host_bridges: BTreeMap::new(),
+            audio_backend: None,
+            audio_policy: AudioPolicy::default(),
         }
     }
 
@@ -409,6 +420,32 @@ impl PotemkinBuilder {
         self
     }
 
+    /// Attach a custom [`AudioBackend`] for virtual `/usr/bin/{aplay,play,speaker-test,arecord}`.
+    pub fn audio_backend<B: AudioBackend + 'static>(mut self, backend: B) -> Self {
+        self.audio_backend = Some(Arc::new(backend));
+        self
+    }
+
+    /// Attach a shared [`AudioBackend`] instance.
+    pub fn audio_backend_arc(mut self, backend: Arc<dyn AudioBackend>) -> Self {
+        self.audio_backend = Some(backend);
+        self
+    }
+
+    /// Configure the [`AudioPolicy`] controlling playback, mic capture (default-deny), and gain.
+    pub fn audio_policy(mut self, policy: AudioPolicy) -> Self {
+        self.audio_policy = policy;
+        self
+    }
+
+    /// Connect the sandbox's virtual audio commands to the host's default speakers/microphone via
+    /// `cpal`.
+    #[cfg(all(feature = "system-audio", not(target_arch = "wasm32")))]
+    pub fn with_system_audio(mut self) -> Self {
+        self.audio_backend = Some(Arc::new(CpalAudioBackend::new()));
+        self
+    }
+
     pub async fn build(self) -> Result<PotemkinSession, PotemkinError> {
         let mut mounts = Vec::with_capacity(self.mounts.len());
         for m in self.mounts {
@@ -482,6 +519,10 @@ impl PotemkinBuilder {
             pack_dirs,
             cache_dir: self.cache_dir,
             host_bridges: self.host_bridges,
+            audio_backend: self
+                .audio_backend
+                .unwrap_or_else(|| Arc::new(NullAudioBackend)),
+            audio_policy: self.audio_policy,
         };
 
         let harness = HarnessSession::new(config)?;

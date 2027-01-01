@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
+use potemkin_audio::{AudioBackend, AudioPolicy, NullAudioBackend};
 use potemkin_net::{DefaultDenyPolicy, NetAuditEvent, NetAuditOutcome, NetworkPolicy};
 use potemkin_packs::{PackError, PackLoader, PackManifest};
 use potemkin_runtime::proc::resolve_guest_env;
@@ -22,6 +23,7 @@ use potemkin_runtime::{
     CancellationToken, CommandRegistry, ExecLimits, ExecOutput, FdTable, HostCommandBridge,
     OutputChannel, OutputDeltaCallback, ProcessContext, RuntimeError, RuntimeEvent,
     RuntimeEventSink, RuntimeTelemetryProvider, VirtualFd, WasmEngine, bounded_pipe,
+    register_audio_commands,
 };
 use potemkin_vault::{EnvPolicy, SandboxVault, SecretMetadata, SecretRedactor, VaultError};
 use potemkin_vfs::{
@@ -187,6 +189,8 @@ pub struct SessionConfig {
     pub pack_dirs: Vec<(PathBuf, PackManifest)>,
     pub cache_dir: Option<PathBuf>,
     pub host_bridges: BTreeMap<String, Arc<dyn HostCommandBridge>>,
+    pub audio_backend: Arc<dyn AudioBackend>,
+    pub audio_policy: AudioPolicy,
 }
 
 impl Default for SessionConfig {
@@ -203,6 +207,8 @@ impl Default for SessionConfig {
             pack_dirs: Vec::new(),
             cache_dir: None,
             host_bridges: BTreeMap::new(),
+            audio_backend: Arc::new(NullAudioBackend),
+            audio_policy: AudioPolicy::default(),
         }
     }
 }
@@ -220,6 +226,7 @@ impl std::fmt::Debug for SessionConfig {
                 "host_bridges",
                 &self.host_bridges.keys().collect::<Vec<_>>(),
             )
+            .field("audio_policy", &self.audio_policy)
             .finish_non_exhaustive()
     }
 }
@@ -443,6 +450,32 @@ impl HarnessSession {
             .or_else(|| std::env::var_os("POTEMKIN_CACHE_DIR").map(PathBuf::from));
         let engine = WasmEngine::with_cache(effective_cache_dir.as_deref(), 64)?;
         let registry = Arc::new(CommandRegistry::new());
+
+        register_audio_commands(
+            &registry,
+            Arc::clone(&config.audio_backend),
+            config.audio_policy.clone(),
+        );
+        let usr_bin = VfsPath::new("/usr/bin")?;
+        ensure_vfs_dir_if_writable(&vfs, &root_ctx, &usr_bin)?;
+        for cmd_name in ["aplay", "play", "speaker-test", "arecord"] {
+            let stub_path = usr_bin.join(cmd_name)?;
+            if vfs.stat_with_ctx(&root_ctx, &stub_path, false).is_err() {
+                match vfs.open_with_ctx(
+                    &root_ctx,
+                    &stub_path,
+                    OpenFlags {
+                        write: true,
+                        create: true,
+                        mode: 0o755,
+                        ..Default::default()
+                    },
+                ) {
+                    Ok(_) | Err(VfsError::ReadOnly(_)) => {}
+                    Err(e) => return Err(HarnessError::Vfs(e)),
+                }
+            }
+        }
 
         for (name, bridge) in &config.host_bridges {
             registry.register_bridge(name.clone(), Arc::clone(bridge));

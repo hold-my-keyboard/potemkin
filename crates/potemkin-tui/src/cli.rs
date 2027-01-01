@@ -56,6 +56,10 @@ pub struct Cli {
     /// Enforce conservative audio/UI-safe execution limits (`ExecLimits::audio_safe()`).
     #[arg(long)]
     pub audio_safe: bool,
+    /// Route sandbox audio commands (`aplay`, `play`, `speaker-test`, `arecord`) to host audio
+    /// devices via `cpal`.
+    #[arg(long = "system-audio")]
+    pub system_audio: bool,
     /// Back `/home/<user>`, `/tmp`, `/var`, and `/workspace` directly on a real host directory
     /// (zero RAM storage for files, persists across sessions).
     #[arg(long = "sandbox-dir")]
@@ -256,6 +260,10 @@ pub async fn build_session_from_cli(
 
     if let Some(dir) = &cli.sandbox_dir {
         builder = builder.sandbox_dir(dir);
+    }
+
+    if cli.system_audio {
+        builder = builder.with_system_audio();
     }
 
     if cli.packs.is_empty() {

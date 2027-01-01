@@ -1,5 +1,6 @@
 //! Virtual POSIX filesystem, mount router, and synthetic Linux trees.
 
+#[cfg(feature = "host-fs")]
 mod host;
 mod memory;
 mod path;
@@ -13,6 +14,7 @@ use std::io::SeekFrom;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+#[cfg(feature = "host-fs")]
 pub use host::{HostMount, HostMountMode};
 pub use memory::MemoryMount;
 pub use path::VfsPath;

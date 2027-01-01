@@ -6,15 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Host-side audio crate (`potemkin-audio`) & virtual Linux audio CLI:** Added `AudioBackend`, `AudioPolicy` (default-deny mic capture `allow_capture: false`, device name redaction, gain clamping), `NullAudioBackend`, `CaptureAudioBackend`, optional `CpalAudioBackend` (`system-audio` feature), pure-Rust WAV decode/encode/sine helpers, synthetic `/dev/dsp`, `/usr/bin/{aplay,play,speaker-test,arecord}`, `.audio_backend(...)` / `.audio_policy(...)` / `.with_system_audio()` on `PotemkinBuilder`, and `--system-audio` on `potemkin-tui`.
+- **Browser faux-Linux support (`crates/potemkin-web` + `web/`):** Built standalone `wasm32-unknown-unknown` adapter (`753 KB` release `.wasm` via `./scripts/build-web.sh`), made `potemkin-vfs`, `potemkin-vault`, `potemkin-net`, and `potemkin-audio` compile cleanly to `wasm32-unknown-unknown`, and added a browser UI (`web/index.html`, `web/app.js`, `web/web-audio.js`, `web/wasi-p1.js`, `web/serve.mjs`) with live shell, VFS browser/preview, `localStorage` snapshot/restore, Web Audio playback, and browser WASI Preview 1 tool execution.
+- **Upstream industry conformance runners (`scripts/fetch-conformance.sh` + `crates/potemkin-tests/tests/`):**
+  - `conformance_oils`: Oils (`oils-for-unix`) spec runner (**574 / 781 runnable pass**, 207 failed, 316 skipped across 36 suites, 1,097 total cases).
+  - `conformance_gnu_bash`: GNU Bash `5.2.37` runner (**2 / 28 suites exact match** — `invert`, `strip`; 26 diff/error).
+  - `conformance_upstream_tools`: `jqlang/jq` `jq-1.8.2` runner vs `jaq.wasm` (**339 / 525 pass**, 186 failed, 19 `%%FAIL` skipped) and GNU coreutils `9.13` behavioral checks (**20 / 20 pass**).
+  - `conformance_posix_fs`: `pjdfstest`-style POSIX VFS compliance runner (**3 / 3 suites pass**).
+  - Full Oils/GNU Bash/jq sweeps are gated behind `POTEMKIN_FULL_CONFORMANCE=1` so `./scripts/gate.sh` stays fast.
+- **Shell `chmod` builtin:** Added octal, symbolic, and `-R` `chmod` builtin in `potemkin-runtime` after `gnu_coreutils_behavioral_verification` exposed that WASI Preview 1 `coreutils.wasm` `chmod` is a no-op.
+
+### Fixed
+- Shell conformance fixes in `potemkin-runtime`: `eval_script_with_flow()` propagating `ControlFlow` out of `eval` and `source`, `eval --` support, `printf %q` / integer precision zero-padding / char & octal constants, and associative array quoted subscript lookup.
+- Added missing `wasi_snapshot_preview1` imports (`path_link`, `path_readlink`, `path_rename`, `path_symlink`, `path_filestat_set_times`, `fd_advise`, `fd_filestat_set_size`) to `web/wasi-p1.js` so `jaq.wasm` and `coreutils.wasm` instantiate cleanly in the browser.
+
 ### Changed
 - **Unbounded, 100% configurable `ExecLimits` by default:** Every cap (`max_memory_bytes`, `wall_timeout`, `max_output_bytes`, `max_processes`, `max_subshell_depth`) is now `Option<...>` and defaults to `None` (no artificial walls unless the embedder opts in via fluent setters, CLI flags, `ExecLimits::conservative()`, or `ExecLimits::audio_safe()`).
 - **First-class disk-backed sandbox directories (`SandboxStorage::DiskBacked`):** Added `.sandbox_dir(path)` on `PotemkinBuilder`, `--sandbox-dir <PATH>` on `potemkin-tui`, and unbounded `MemoryMount` defaults when using `SandboxStorage::InMemory` so large temp files/models/audio go straight to disk with zero RAM storage and persist cleanly across sessions.
 - **Per-limit CLI overrides in `potemkin-tui`:** Added `--max-memory-mb`, `--timeout-secs`, `--max-output-mb`, `--max-processes`, `--max-subshell-depth`, and `--worker-threads`.
 
 ### Planned
-- Wire and run the upstream **Oils (`oils-for-unix`)** Bash/POSIX spec suite (~2,000+ cases) and **GNU Bash `tests/run-all`** inside Potemkin.
-- Wire and run upstream **GNU coreutils / `uutils`**, **GNU `grep`/`sed`/`awk`/`findutils`**, and **`jq`** test suites inside Potemkin.
-- Run **`pjdfstest`-style POSIX filesystem checks** across `MemoryMount` and `HostMount`.
+- Drive Oils failures (`207`) and GNU Bash diffs (`26`) down to zero unexpected failures with audited skip lists.
+- Run full upstream GNU coreutils shell suite and `grep`/`sed`/`awk`/`findutils` upstream suites.
 - Expand native CI parity across **Linux, macOS, and Windows**, plus `cargo audit`, `cargo deny`, and fuzzing.
 - Track progress in [ROADMAP-PLAN.md](ROADMAP-PLAN.md).
 

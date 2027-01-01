@@ -888,6 +888,7 @@ async fn interactive_vault_passphrase_modal_masking_error_and_unlock() {
         base_url: None,
         api_key_env: None,
         audio_safe: true,
+        system_audio: false,
         sandbox_dir: None,
         max_memory_mb: None,
         timeout_secs: None,

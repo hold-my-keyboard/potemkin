@@ -15,7 +15,7 @@ potemkin = { path = "../potemkin/crates/potemkin" }
 
 ### Zero TUI / Zero LLM-Client Guarantee
 
-All 7 Potemkin library crates (`potemkin-vfs`, `potemkin-net`, `potemkin-vault`, `potemkin-runtime`, `potemkin-packs`, `potemkin-harness`, `potemkin`) contain **zero** terminal UI (`ratatui`, `crossterm`) and **zero** HTTP/LLM-provider client (`reqwest`) dependencies. `fluers` owns the LLM API loop; Potemkin provides provider-agnostic `ToolDefinition` JSON schemas, `call_tool(...)`, and redacted `ExecEvent` streams.
+All 8 Potemkin library crates (`potemkin-vfs`, `potemkin-net`, `potemkin-vault`, `potemkin-audio`, `potemkin-runtime`, `potemkin-packs`, `potemkin-harness`, `potemkin`) contain **zero** terminal UI (`ratatui`, `crossterm`) and **zero** HTTP/LLM-provider client (`reqwest`) dependencies. `fluers` owns the LLM API loop; Potemkin provides provider-agnostic `ToolDefinition` JSON schemas, `call_tool(...)`, and redacted `ExecEvent` streams.
 
 ### Feature Flags
 
@@ -25,6 +25,7 @@ All 7 Potemkin library crates (`potemkin-vfs`, `potemkin-net`, `potemkin-vault`,
 | `harness` | Yes | Enables AI tool definitions and harness helpers |
 | `python` | No | Sidecar CPython 3.14 WASI runtime preset |
 | `audio` | No | Pure-Rust audio CLI pack (`symphonia`/`hound`/`rubato`) |
+| `system-audio` | No | Enables `CpalAudioBackend` (`cpal`) for host speakers/mic via `potemkin-audio/cpal-backend` |
 | `ffmpeg` | No | Optional FFmpeg WASI pack preset |
 | `vault-crypto` | No | At-rest `Argon2id` + `XChaCha20-Poly1305` vault encryption |
 | `embed-coreutils`, `embed-python`, `embed-audio` | No | Opt-in static embedding flags (compile cleanly with zero `.wasm` present) |
@@ -125,7 +126,37 @@ use potemkin_vfs::VfsPath;
 
 ---
 
-## 6. AI Agent Tool Loop
+## 6. Host Audio & Browser Embedding
+
+### Desktop Audio (`potemkin-audio` / `system-audio`)
+Every session exposes synthetic `/dev/dsp` and virtual `/usr/bin/{aplay,play,speaker-test,arecord}` wired to `AudioBackend` + `AudioPolicy` (`allow_capture: false` by default so microphone access is opt-in, device names redacted):
+
+```rust
+use potemkin::{AudioPolicy, Potemkin};
+
+let session = Potemkin::builder()
+    .with_system_audio() // requires `features = ["system-audio"]` (cpal)
+    .audio_policy(AudioPolicy {
+        allow_capture: false,
+        ..AudioPolicy::default()
+    })
+    .build()
+    .await?;
+```
+
+Without `system-audio`, sessions default to `NullAudioBackend`; tests and browser apps use `CaptureAudioBackend` to inspect or play queued `f32` PCM clips.
+
+### Browser (`crates/potemkin-web` + `web/`)
+`potemkin-vfs` (`--no-default-features`), `potemkin-vault`, `potemkin-net` (`--no-default-features`), and `potemkin-audio` (`--no-default-features`) all compile cleanly to `wasm32-unknown-unknown`. Build and serve the browser demo with:
+
+```bash
+./scripts/build-web.sh
+node web/serve.mjs
+```
+
+---
+
+## 7. AI Agent Tool Loop
 
 `HarnessSession` / `PotemkinSession` exposes 5 standard provider-agnostic tools via `tool_definitions()` and `call_tool(name, args)`:
 

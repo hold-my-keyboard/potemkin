@@ -2,21 +2,23 @@
 
 > **Where Potemkin stands today, and what it takes to prove it's a rock-solid fake Linux on Windows, macOS, and Linux.**
 
-Potemkin `v0.1.0` has the full 8-crate architecture working end-to-end on Linux—including real compiled Wasmtime packs (`uutils` coreutils, `find`/`grep`/`sed`/`awk`/`diff`/`jq`, `tar`/`gzip`/`zip`, audio tools, and real CPython `3.14.10`), a custom Bash/POSIX shell, default-deny networking, encrypted vault + LLM output redaction, host bridges, and a working demo TUI.
+Potemkin `v0.1.0` has the full 9-crate workspace (plus standalone `crates/potemkin-web` for the browser) working end-to-end on Linux—including real compiled Wasmtime packs (`uutils` coreutils, `find`/`grep`/`sed`/`awk`/`diff`/`jq`, `tar`/`gzip`/`zip`, audio tools, and real CPython `3.14.10`), policy-gated host audio (`potemkin-audio` + optional `cpal`), a custom Bash/POSIX shell, default-deny networking, encrypted vault + LLM output redaction, host bridges, a working demo TUI, and a working browser Wasm app.
 
-What `v0.1.0` does **not** have yet is full upstream battle-testing for the shell, Linux core tools, POSIX filesystem edge cases, and native Windows/macOS execution. Closing those exact gaps is the entire focus of the roadmap below.
+Real upstream conformance harnesses are now wired and running. The table below reports the exact measured numbers honestly so every remaining gap is visible.
 
 ---
 
-## Honest Current Status (`v0.1.0` Baseline)
+## Honest Current Status
 
 | Area | Status Today | What's Verified | What's Missing |
 | :--- | :--- | :--- | :--- |
-| **Core Rust Crates (8 crates)** | Built | `fmt`, `clippy -D warnings`, `doc -D warnings`, 203+ unit/integration tests, 0 `unsafe` in workspace crates, 0 panics in lib `src/` | `cargo audit` CI run, native Windows/macOS test runs |
-| **Python 3 (`python3.wasm`)** | Built (`3.14.10`) | **Real upstream CPython `Lib/test`:** 313/433 modules pass, 0 unexpected failures | Shrink non-kernel skips; test real pure-Python packages (`pytest`, `pyyaml`, `jinja2`, `click`) |
-| **Bash / POSIX Shell** | Built (`brush-parser` AST + VFS evaluator) | 95 custom starter cases (91 passed, 4 expected skips) | **Real upstream Oils spec suite (~2,000+ cases) & GNU Bash `tests/run-all`** |
-| **Linux Core Tools (`uutils`, `grep`, `sed`, `awk`, `find`, `jq`, `tar`)** | Built (real `.wasm` packs) | 58 custom starter cases (44 passed, 14 expected skips) | **Real upstream GNU coreutils / `uutils`, GNU grep/sed/awk/find, and `jq` test suites** |
-| **Faux Linux VFS (`/proc`, `/sys`, `/dev`, `sudo`, host mounts)** | Built | Unit, property, and security/escape tests on Linux | **`pjdfstest`-style POSIX VFS compliance suite** + native Windows/macOS host-mount testing |
+| **Core Rust Crates (9 workspace + `potemkin-web`)** | Built | `fmt`, `clippy -D warnings`, `doc -D warnings`, 0 `unsafe` in workspace crates, 0 panics in lib `src/`, core crates compile cleanly to `wasm32-unknown-unknown` | `cargo audit` CI run, native Windows/macOS test runs |
+| **Python 3 (`python3.wasm`)** | Built (`3.14.10`) | **Real upstream CPython `Lib/test`:** **313 / 433 modules pass**, 0 unexpected failures | Shrink non-kernel skips; test real pure-Python packages (`pytest`, `pyyaml`, `jinja2`, `click`) |
+| **Bash / POSIX Shell** | Wired to upstream suites | **Oils (`oils-for-unix`) spec:** **574 / 781 runnable pass** (207 failed, 316 skipped across 36 suites, 1,097 cases). **GNU Bash `5.2.37`:** **2 / 28 suites exact match** (`invert`, `strip`), 26 diff/error | Close remaining 207 Oils failures & 26 GNU Bash diffs; add audited `oils_expected_skips.toml` |
+| **Linux Core Tools (`uutils`, `jq`/`jaq`)** | Wired to upstream suites | **GNU coreutils `9.13` behavioral checks:** **20 / 20 pass** (with shell `chmod` builtin covering WASI p1 gap). **Upstream `jq.test` vs `jaq.wasm`:** **339 / 525 pass** (186 failed, 19 `%%FAIL` skipped) | Run full GNU coreutils shell suite & upstream `grep`/`sed`/`awk`/`findutils` suites |
+| **Faux Linux VFS (`/proc`, `/sys`, `/dev`, `sudo`, host mounts)** | Verified on Linux | **`conformance_posix_fs` (`pjdfstest`-style):** **3 / 3 suites pass** (`MemoryMount`, `HostMount` RW/RO, cross-mount `EXDEV`, `/dev`/`/proc`/`/sys`, synthetic `/dev/dsp`) | Native Windows/macOS host-mount testing |
+| **Host Audio (`potemkin-audio`)** | Built | `NullAudioBackend`, `CaptureAudioBackend`, optional `CpalAudioBackend` (`system-audio`), default-deny mic capture, `/dev/dsp`, `/usr/bin/{aplay,play,speaker-test,arecord}`, `potemkin-tui --system-audio` (`potemkin-audio` 3/3 + `audio_integration` 1/1) | Windows/macOS live hardware audio verification |
+| **Browser (`potemkin-web` + `web/`)** | Built & live-verified | 753 KB release Wasm, live shell, VFS browser + preview, `localStorage` snapshot/restore, Web Audio playback, browser WASI p1 shim (`web/wasi-p1.js`), verified in browser with zero console errors | Full multi-module pack loader (Python stdlib tar, `coreutils.wasm` applet dispatch) & IndexedDB storage |
 | **Security & Vault (`potemkin-net`, `potemkin-vault`)** | Built | SSRF/redirect/quota tests, AEAD tamper tests, multi-encoding egress redaction tests | Independent red-team/fuzzing pass + `cargo audit` |
 | **Embedding (`fluers` / Faber Studio) & `potemkin-tui`** | Built | Embedding guide, 4 examples, 4-pane TUI verified in `TestBackend` & PTY | Live integration inside Faber Studio with real `faberd` RPC bridge |
 

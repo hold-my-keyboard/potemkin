@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Potemkin — Faux Linux in the Browser</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot"></span>
+        <h1>POTEMKIN</h1>
+        <span class="badge">browser wasm</span>
+      </div>
+      <div class="status-group">
+        <span id="status-pill" class="pill pill-muted">booting…</span>
+        <span id="audio-pill" class="pill pill-muted">audio: idle</span>
+        <button id="btn-snapshot" class="btn" type="button">Save Snapshot</button>
+        <button id="btn-restore" class="btn" type="button">Restore</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="panel terminal-panel">
+        <div class="panel-header">
+          <span>Shell</span>
+          <div class="quick-cmds">
+            <button class="chip" type="button" data-cmd="uname -a">uname -a</button>
+            <button class="chip" type="button" data-cmd="sudo id">sudo id</button>
+            <button class="chip" type="button" data-cmd="cat /proc/mounts">mounts</button>
+            <button class="chip" type="button" data-cmd="speaker-test -t sine -f 440 -d 250">speaker-test</button>
+            <button class="chip" type="button" data-cmd="arecord -d 0.1 /tmp/mic.wav">arecord (denied)</button>
+            <button class="chip" type="button" data-cmd="help">help</button>
+          </div>
+        </div>
+        <div id="term-output" class="term-output" role="log" aria-live="polite"></div>
+        <form id="term-form" class="term-input-row" autocomplete="off">
+          <span id="prompt" class="prompt">user@potemkin:/workspace$</span>
+          <input
+            id="term-input"
+            type="text"
+            spellcheck="false"
+            placeholder="Enter bash command…"
+            aria-label="Shell command input"
+          />
+          <button class="btn btn-primary" type="submit">Run</button>
+        </form>
+      </section>
+
+      <aside class="sidebar">
+        <section class="panel vfs-panel">
+          <div class="panel-header">
+            <span>Virtual Filesystem</span>
+            <button id="btn-refresh-vfs" class="btn btn-xs" type="button">Refresh</button>
+          </div>
+          <div class="vfs-path-bar">
+            <button class="btn btn-xs" type="button" data-dir="/workspace">/workspace</button>
+            <button class="btn btn-xs" type="button" data-dir="/home/user">/home/user</button>
+            <button class="btn btn-xs" type="button" data-dir="/tmp">/tmp</button>
+            <button class="btn btn-xs" type="button" data-dir="/proc">/proc</button>
+            <button class="btn btn-xs" type="button" data-dir="/dev">/dev</button>
+          </div>
+          <ul id="vfs-list" class="vfs-list"></ul>
+          <div class="vfs-preview">
+            <div id="preview-title" class="preview-title">Select a file to preview</div>
+            <pre id="preview-body" class="preview-body"></pre>
+          </div>
+        </section>
+
+        <section class="panel controls-panel">
+          <div class="panel-header">
+            <span>Audio &amp; WASI Packs</span>
+          </div>
+          <div class="control-row">
+            <label class="toggle">
+              <input id="chk-audio-enable" type="checkbox" checked />
+              <span>Enable Web Audio playback</span>
+            </label>
+          </div>
+          <div class="control-row">
+            <label class="toggle">
+              <input id="chk-mic-allow" type="checkbox" />
+              <span>Allow mic capture (<code>arecord</code>)</span>
+            </label>
+          </div>
+          <div class="control-row">
+            <label for="wasm-upload" class="upload-label">
+              Load WASI Preview 1 <code>.wasm</code> tool:
+            </label>
+            <input id="wasm-upload" type="file" accept=".wasm" />
+          </div>
+          <div id="loaded-tools" class="loaded-tools">Loaded WASI tools: none</div>
+        </section>
+      </aside>
+    </main>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

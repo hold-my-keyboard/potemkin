@@ -1,5 +1,6 @@
 //! Wasmtime sandbox engine, WASI p1/p2 virtual adapters, shell, virtual processes, and host bridges.
 
+pub mod audio_cmd;
 pub mod bridge;
 pub mod bridges;
 pub mod proc;
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+pub use audio_cmd::register_audio_commands;
 pub use bridge::{HostBridgePolicy, HostCommandBridge};
 pub use proc::{CancellationToken, FdTable, PipeReader, PipeWriter, VirtualFd, bounded_pipe};
 pub use registry::CommandRegistry;

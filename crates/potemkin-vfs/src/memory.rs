@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::SeekFrom;
 use std::sync::{Arc, RwLock};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
@@ -15,11 +16,19 @@ const DEFAULT_MAX_INODES: u64 = 65_536;
 const SNAPSHOT_MAGIC: [u8; 4] = *b"PVFS";
 const SNAPSHOT_VERSION: u32 = 1;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn now_ns() -> i64 {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(dur) => i64::try_from(dur.as_nanos()).unwrap_or(i64::MAX),
         Err(_) => 0,
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn now_ns() -> i64 {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static COUNTER: AtomicI64 = AtomicI64::new(1_735_689_600_000_000_000);
+    COUNTER.fetch_add(1_000_000, Ordering::Relaxed)
 }
 
 #[derive(Clone, Debug)]

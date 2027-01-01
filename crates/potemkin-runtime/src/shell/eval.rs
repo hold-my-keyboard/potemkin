@@ -59,6 +59,14 @@ pub fn eval_script_in_state<'a>(
     script: &'a str,
 ) -> Pin<Box<dyn Future<Output = Result<i32, RuntimeError>> + Send + 'a>> {
     Box::pin(async move {
+        let (code, _) = eval_script_with_flow(state, script).await?;
+        Ok(code)
+    })
+}
+
+/// Parse and execute a shell script, returning both exit status and any propagating [`ControlFlow`].
+pub fn eval_script_with_flow<'a>(state: &'a mut ShellState, script: &'a str) -> EvalFuture<'a> {
+    Box::pin(async move {
         if state.cancel.is_cancelled() {
             return Err(RuntimeError::Cancelled);
         }
@@ -70,11 +78,12 @@ pub fn eval_script_in_state<'a>(
             Err(err) => {
                 write_stderr_line(state, &format!("potemkin: syntax error: {err}")).await;
                 state.last_status = 2;
-                return Ok(2);
+                return Ok((2, ControlFlow::None));
             }
         };
 
         let mut last_code = state.last_status;
+        let mut last_flow = ControlFlow::None;
         for cmd_list in &program.complete_commands {
             let (code, flow) = eval_compound_list(state, cmd_list).await?;
             last_code = code;
@@ -84,17 +93,22 @@ pub fn eval_script_in_state<'a>(
                 ControlFlow::Exit(c) => {
                     last_code = c;
                     state.last_status = c;
+                    last_flow = ControlFlow::Exit(c);
                     break;
                 }
                 ControlFlow::Return(c) => {
                     last_code = c;
                     state.last_status = c;
+                    last_flow = ControlFlow::Return(c);
                     break;
                 }
-                ControlFlow::Break(_) | ControlFlow::Continue(_) => break,
+                other @ (ControlFlow::Break(_) | ControlFlow::Continue(_)) => {
+                    last_flow = other;
+                    break;
+                }
             }
         }
-        Ok(last_code)
+        Ok((last_code, last_flow))
     })
 }
 

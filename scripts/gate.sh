@@ -182,6 +182,7 @@ CORE_CRATES=(
   potemkin-vfs
   potemkin-net
   potemkin-vault
+  potemkin-audio
   potemkin-runtime
   potemkin-packs
   potemkin-harness
@@ -196,5 +197,5 @@ for crate in "${CORE_CRATES[@]}"; do
     exit 1
   fi
 done
-echo "OK: all 7 core crates are isolated from ratatui, crossterm, and reqwest"
+echo "OK: all ${#CORE_CRATES[@]} core crates are isolated from ratatui, crossterm, and reqwest"
 echo "ALL GATES PASSED"

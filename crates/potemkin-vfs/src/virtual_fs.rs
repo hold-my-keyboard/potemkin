@@ -125,6 +125,7 @@ impl DevFsMount {
             "/zero" => Ok(DevNodeKind::Zero),
             "/urandom" | "/random" => Ok(DevNodeKind::Urandom),
             "/tty" => Ok(DevNodeKind::Tty),
+            "/dsp" => Ok(DevNodeKind::Null),
             "/stdin" => Ok(DevNodeKind::Symlink("/proc/self/fd/0".to_owned())),
             "/stdout" => Ok(DevNodeKind::Symlink("/proc/self/fd/1".to_owned())),
             "/stderr" => Ok(DevNodeKind::Symlink("/proc/self/fd/2".to_owned())),
@@ -250,6 +251,11 @@ impl VfsMount for DevFsMount {
                         name: "fd".to_owned(),
                         file_type: FileType::Dir,
                         ino: path_ino(0xde00, "/fd"),
+                    },
+                    DirEntry {
+                        name: "dsp".to_owned(),
+                        file_type: FileType::CharDevice,
+                        ino: path_ino(0xde00, "/dsp"),
                     },
                     DirEntry {
                         name: "null".to_owned(),

@@ -13,7 +13,7 @@ bytes.workspace = true
 clap.workspace = true
 crossterm.workspace = true
 futures.workspace = true
-potemkin = { version = "0.1.0", path = "../potemkin" }
+potemkin = { version = "0.1.0", path = "../potemkin", features = ["system-audio"] }
 ratatui.workspace = true
 reqwest.workspace = true
 serde.workspace = true

@@ -3,6 +3,8 @@
 /cache
 /packs/build
 /packs/cache
+/web/pkg
+/crates/potemkin-web/target
 /captures
 .dev-env
 __pycache__/

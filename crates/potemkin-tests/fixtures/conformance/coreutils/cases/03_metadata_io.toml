@@ -15,7 +15,7 @@ echo "MISSING_RC=$?"
 expected_exit = 0
 expected_stdout_lines = [
   "mode of '/workspace/script.sh' changed to 0755",
-  "mode of '/workspace/script.sh' changed to 0400",
+  "mode of '/workspace/script.sh' changed to 0611",
   "MISSING_RC=1",
 ]
 

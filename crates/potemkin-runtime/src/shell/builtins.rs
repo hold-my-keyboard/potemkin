@@ -101,6 +101,7 @@ pub fn is_builtin(name: &str) -> bool {
                 | "df"
                 | "mount"
                 | "lsblk"
+                | "chmod"
         )
 }
 
@@ -210,6 +211,7 @@ pub fn try_exec_builtin<'a>(
             "df" => builtin_df(state, args).await?,
             "mount" => builtin_mount(state).await?,
             "lsblk" => builtin_lsblk(state).await?,
+            "chmod" => builtin_chmod(state, args).await?,
             _ => return Ok(None),
         };
         Ok(Some(outcome))
@@ -629,31 +631,56 @@ fn format_once(fmt: &str, args: &[String], arg_pos: &mut usize) -> String {
                     .unwrap_or_default();
                 pad_field(&ch, width, left_align, ' ')
             }
+            'q' => pad_field(&shell_quote(raw_arg), width, left_align, ' '),
             'd' | 'i' => {
                 let n = parse_printf_int(raw_arg);
-                let s = n.to_string();
-                let pad_ch = if zero_pad && !left_align { '0' } else { ' ' };
-                pad_field(&s, width, left_align, pad_ch)
+                let s = format_signed_int(n, prec);
+                let pad_ch = if zero_pad && !left_align && prec.is_none() {
+                    '0'
+                } else {
+                    ' '
+                };
+                pad_signed_field(&s, width, left_align, pad_ch)
             }
             'u' => {
                 let n = parse_printf_int(raw_arg) as u64;
-                let pad_ch = if zero_pad && !left_align { '0' } else { ' ' };
-                pad_field(&n.to_string(), width, left_align, pad_ch)
+                let s = format_unsigned_radix(n, 10, false, prec);
+                let pad_ch = if zero_pad && !left_align && prec.is_none() {
+                    '0'
+                } else {
+                    ' '
+                };
+                pad_field(&s, width, left_align, pad_ch)
             }
             'x' => {
                 let n = parse_printf_int(raw_arg) as u64;
-                let pad_ch = if zero_pad && !left_align { '0' } else { ' ' };
-                pad_field(&format!("{n:x}"), width, left_align, pad_ch)
+                let s = format_unsigned_radix(n, 16, false, prec);
+                let pad_ch = if zero_pad && !left_align && prec.is_none() {
+                    '0'
+                } else {
+                    ' '
+                };
+                pad_field(&s, width, left_align, pad_ch)
             }
             'X' => {
                 let n = parse_printf_int(raw_arg) as u64;
-                let pad_ch = if zero_pad && !left_align { '0' } else { ' ' };
-                pad_field(&format!("{n:X}"), width, left_align, pad_ch)
+                let s = format_unsigned_radix(n, 16, true, prec);
+                let pad_ch = if zero_pad && !left_align && prec.is_none() {
+                    '0'
+                } else {
+                    ' '
+                };
+                pad_field(&s, width, left_align, pad_ch)
             }
             'o' => {
                 let n = parse_printf_int(raw_arg) as u64;
-                let pad_ch = if zero_pad && !left_align { '0' } else { ' ' };
-                pad_field(&format!("{n:o}"), width, left_align, pad_ch)
+                let s = format_unsigned_radix(n, 8, false, prec);
+                let pad_ch = if zero_pad && !left_align && prec.is_none() {
+                    '0'
+                } else {
+                    ' '
+                };
+                pad_field(&s, width, left_align, pad_ch)
             }
             'f' | 'F' => {
                 let v: f64 = raw_arg.trim().parse().unwrap_or(0.0);
@@ -668,13 +695,73 @@ fn format_once(fmt: &str, args: &[String], arg_pos: &mut usize) -> String {
     out
 }
 
+fn format_signed_int(n: i64, prec: Option<usize>) -> String {
+    if prec == Some(0) && n == 0 {
+        return String::new();
+    }
+    let neg = n < 0;
+    let digits = n.unsigned_abs().to_string();
+    let padded = match prec {
+        Some(p) if digits.len() < p => {
+            let z: String = std::iter::repeat_n('0', p - digits.len()).collect();
+            format!("{z}{digits}")
+        }
+        _ => digits,
+    };
+    if neg { format!("-{padded}") } else { padded }
+}
+
+fn format_unsigned_radix(n: u64, radix: u32, upper: bool, prec: Option<usize>) -> String {
+    if prec == Some(0) && n == 0 {
+        return String::new();
+    }
+    let digits = match (radix, upper) {
+        (8, _) => format!("{n:o}"),
+        (16, false) => format!("{n:x}"),
+        (16, true) => format!("{n:X}"),
+        _ => n.to_string(),
+    };
+    match prec {
+        Some(p) if digits.len() < p => {
+            let z: String = std::iter::repeat_n('0', p - digits.len()).collect();
+            format!("{z}{digits}")
+        }
+        _ => digits,
+    }
+}
+
+fn pad_signed_field(s: &str, width: usize, left: bool, ch: char) -> String {
+    if ch == '0'
+        && !left
+        && let Some(rest) = s.strip_prefix('-')
+    {
+        let len = s.chars().count();
+        if len < width {
+            let pad: String = std::iter::repeat_n('0', width - len).collect();
+            return format!("-{pad}{rest}");
+        }
+    }
+    pad_field(s, width, left, ch)
+}
+
 fn parse_printf_int(s: &str) -> i64 {
+    if let Some(rest) = s.strip_prefix('\'').or_else(|| s.strip_prefix('"'))
+        && let Some(ch) = rest.chars().next()
+    {
+        return ch as u32 as i64;
+    }
     let t = s.trim();
     if t.is_empty() {
         return 0;
     }
     if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
         return i64::from_str_radix(hex, 16).unwrap_or(0);
+    }
+    if let Some(oct) = t.strip_prefix('0')
+        && !oct.is_empty()
+        && oct.chars().all(|c| ('0'..='7').contains(&c))
+    {
+        return i64::from_str_radix(oct, 8).unwrap_or(0);
     }
     t.parse::<i64>().unwrap_or(0)
 }
@@ -1563,23 +1650,28 @@ async fn builtin_source(
         None
     };
 
-    let code = eval_script_in_state(state, &contents).await?;
+    let (code, flow) = crate::shell::eval::eval_script_with_flow(state, &contents).await?;
     if let Some(prev) = saved_args {
         state.positional_args = prev;
     }
-    Ok(BuiltinOutcome::status(code))
+    Ok(BuiltinOutcome::with_flow(code, flow))
 }
 
 async fn builtin_eval(
     state: &mut ShellState,
     args: &[String],
 ) -> Result<BuiltinOutcome, RuntimeError> {
-    let joined = args.join(" ");
+    let rest = if args.first().map(String::as_str) == Some("--") {
+        &args[1..]
+    } else {
+        args
+    };
+    let joined = rest.join(" ");
     if joined.trim().is_empty() {
         return Ok(BuiltinOutcome::status(0));
     }
-    let code = eval_script_in_state(state, &joined).await?;
-    Ok(BuiltinOutcome::status(code))
+    let (code, flow) = crate::shell::eval::eval_script_with_flow(state, &joined).await?;
+    Ok(BuiltinOutcome::with_flow(code, flow))
 }
 
 async fn builtin_exec(
@@ -3161,4 +3253,253 @@ fn split_xargs_whitespace_quoted(
         out.push(tok);
     }
     Ok(out)
+}
+
+async fn builtin_chmod(
+    state: &mut ShellState,
+    args: &[String],
+) -> Result<BuiltinOutcome, RuntimeError> {
+    let mut recursive = false;
+    let mut verbose = false;
+    let mut changes_only = false;
+    let mut mode_str: Option<&str> = None;
+    let mut paths: Vec<&str> = Vec::new();
+    let mut after_dd = false;
+
+    for a in args {
+        if !after_dd && a == "--" {
+            after_dd = true;
+            continue;
+        }
+        if !after_dd && mode_str.is_none() {
+            if a == "-R" || a == "--recursive" {
+                recursive = true;
+                continue;
+            }
+            if a == "-v" || a == "--verbose" {
+                verbose = true;
+                continue;
+            }
+            if a == "-c" || a == "--changes" {
+                changes_only = true;
+                continue;
+            }
+        }
+        if mode_str.is_none() {
+            if !after_dd && a.starts_with('-') && a.len() > 1 && !is_symbolic_mode(a) {
+                if a.contains('R') {
+                    recursive = true;
+                }
+                if a.contains('v') {
+                    verbose = true;
+                }
+                if a.contains('c') {
+                    changes_only = true;
+                }
+                continue;
+            }
+            mode_str = Some(a.as_str());
+        } else {
+            paths.push(a.as_str());
+        }
+    }
+
+    let Some(mode_spec) = mode_str else {
+        write_err(state, "chmod: missing operand\n").await?;
+        return Ok(BuiltinOutcome::status(1));
+    };
+    if paths.is_empty() {
+        write_err(
+            state,
+            &format!("chmod: missing operand after '{mode_spec}'\n"),
+        )
+        .await?;
+        return Ok(BuiltinOutcome::status(1));
+    }
+
+    let proc_info = state.proc_info();
+    let mut exit_code = 0;
+    let mut reports = Vec::new();
+    for raw in paths {
+        let path = match resolve_vfs_path(&state.cwd, raw) {
+            Ok(p) => p,
+            Err(e) => {
+                write_err(state, &format!("chmod: {raw}: {e}\n")).await?;
+                exit_code = 1;
+                continue;
+            }
+        };
+        if let Err(msg) = chmod_path(
+            state,
+            &proc_info,
+            &path,
+            mode_spec,
+            recursive,
+            verbose,
+            changes_only,
+            &mut reports,
+        ) {
+            write_err(state, &format!("chmod: {msg}\n")).await?;
+            exit_code = 1;
+        }
+    }
+    for line in reports {
+        write_out(state, &line).await?;
+    }
+    Ok(BuiltinOutcome::status(exit_code))
+}
+
+fn is_symbolic_mode(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 2
+        && bytes[0] == b'-'
+        && bytes[1..]
+            .iter()
+            .all(|b| matches!(b, b'r' | b'w' | b'x' | b'X' | b's' | b't'))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn chmod_path(
+    state: &ShellState,
+    proc_info: &potemkin_vfs::ProcessContextInfo,
+    path: &VfsPath,
+    spec: &str,
+    recursive: bool,
+    verbose: bool,
+    changes_only: bool,
+    reports: &mut Vec<String>,
+) -> Result<(), String> {
+    let meta = state
+        .vfs
+        .stat_with_ctx(proc_info, path, true)
+        .map_err(|e| format!("cannot access '{path}': {e}"))?;
+    let old_mode = meta.mode & 0o7777;
+    let new_mode = apply_chmod_spec(old_mode, spec)?;
+    state
+        .vfs
+        .set_mode_with_ctx(proc_info, path, new_mode)
+        .map_err(|e| format!("changing permissions of '{path}': {e}"))?;
+    if verbose || (changes_only && new_mode != old_mode) {
+        if new_mode != old_mode {
+            reports.push(format!("mode of '{path}' changed to {new_mode:04o}\n"));
+        } else if verbose {
+            reports.push(format!("mode of '{path}' retained as {new_mode:04o}\n"));
+        }
+    }
+    if recursive && meta.file_type == FileType::Dir {
+        let entries = state
+            .vfs
+            .read_dir_with_ctx(proc_info, path)
+            .map_err(|e| format!("cannot read directory '{path}': {e}"))?;
+        for entry in entries {
+            if let Ok(child) = path.join(&entry.name) {
+                chmod_path(
+                    state,
+                    proc_info,
+                    &child,
+                    spec,
+                    true,
+                    verbose,
+                    changes_only,
+                    reports,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn apply_chmod_spec(current: u32, spec: &str) -> Result<u32, String> {
+    if !spec.is_empty() && spec.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+        return u32::from_str_radix(spec, 8)
+            .map(|m| m & 0o7777)
+            .map_err(|_| format!("invalid mode: '{spec}'"));
+    }
+    let mut mode = current & 0o7777;
+    for clause in spec.split(',') {
+        if clause.is_empty() {
+            return Err(format!("invalid mode: '{spec}'"));
+        }
+        let mut chars = clause.chars().peekable();
+        let mut who = 0u32;
+        while let Some(&c) = chars.peek() {
+            match c {
+                'u' => {
+                    who |= 0o700;
+                    chars.next();
+                }
+                'g' => {
+                    who |= 0o070;
+                    chars.next();
+                }
+                'o' => {
+                    who |= 0o007;
+                    chars.next();
+                }
+                'a' => {
+                    who |= 0o777;
+                    chars.next();
+                }
+                _ => break,
+            }
+        }
+        if who == 0 {
+            who = 0o777;
+        }
+        let mut applied_any = false;
+        while let Some(op) = chars.next() {
+            if !matches!(op, '+' | '-' | '=') {
+                return Err(format!("invalid mode: '{spec}'"));
+            }
+            let mut perms = 0u32;
+            while let Some(&pc) = chars.peek() {
+                match pc {
+                    'r' => {
+                        perms |= 0o444;
+                        chars.next();
+                    }
+                    'w' => {
+                        perms |= 0o222;
+                        chars.next();
+                    }
+                    'x' => {
+                        perms |= 0o111;
+                        chars.next();
+                    }
+                    'X' => {
+                        if (current & 0o111) != 0 {
+                            perms |= 0o111;
+                        }
+                        chars.next();
+                    }
+                    's' => {
+                        if (who & 0o700) != 0 {
+                            perms |= 0o4000;
+                        }
+                        if (who & 0o070) != 0 {
+                            perms |= 0o2000;
+                        }
+                        chars.next();
+                    }
+                    't' => {
+                        perms |= 0o1000;
+                        chars.next();
+                    }
+                    _ => break,
+                }
+            }
+            let masked = perms & (who | 0o7000);
+            match op {
+                '+' => mode |= masked,
+                '-' => mode &= !masked,
+                '=' => mode = (mode & !who) | masked,
+                _ => {}
+            }
+            applied_any = true;
+        }
+        if !applied_any {
+            return Err(format!("invalid mode: '{spec}'"));
+        }
+    }
+    Ok(mode)
 }

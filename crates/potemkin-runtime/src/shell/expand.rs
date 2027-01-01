@@ -1069,7 +1069,21 @@ fn resolve_direct_param(
                 return Ok(None);
             };
             match var.value {
-                VarValue::AssocArray(map) => Ok(map.get(index).cloned()),
+                VarValue::AssocArray(map) => {
+                    let unquoted = if (index.starts_with('"')
+                        && index.ends_with('"')
+                        && index.len() >= 2)
+                        || (index.starts_with('\'') && index.ends_with('\'') && index.len() >= 2)
+                    {
+                        &index[1..index.len() - 1]
+                    } else {
+                        index.as_str()
+                    };
+                    Ok(map
+                        .get(unquoted)
+                        .cloned()
+                        .or_else(|| map.get(index).cloned()))
+                }
                 VarValue::IndexedArray(map) => {
                     let expr = brush_parser::arithmetic::parse(index)
                         .map_err(|e| RuntimeError::Io(std::io::Error::other(e.to_string())))?;
