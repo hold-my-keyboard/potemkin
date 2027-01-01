@@ -1,0 +1,77 @@
+suite = "arrays_and_assoc"
+spec_refs = ["GNU Bash §6.7", "Osh spec/array*"]
+tier = "core"
+
+[[case]]
+id = "arrays.indexed_init_access_len_append"
+name = "Indexed array creation, element indexing, ${#arr[@]}, and += append"
+spec = "Bash §6.7"
+script = '''
+arr=(alpha "beta gamma" delta)
+arr+=(epsilon)
+echo "len=${#arr[@]} 0=${arr[0]} 1=${arr[1]} last=${arr[-1]}"
+for x in "${arr[@]}"; do printf '<%s>' "$x"; done
+printf '\n'
+'''
+expected_stdout = "len=4 0=alpha 1=beta gamma last=epsilon\n<alpha><beta gamma><delta><epsilon>\n"
+
+[[case]]
+id = "arrays.sparse_and_keys"
+name = "Sparse indexed array assignment and ${!arr[@]} keys"
+spec = "Bash §6.7"
+script = '''
+arr=([2]=two [5]=five)
+arr[10]=ten
+echo "keys=${!arr[@]} vals=${arr[@]} len=${#arr[@]}"
+'''
+expected_stdout = "keys=2 5 10 vals=two five ten len=3\n"
+
+[[case]]
+id = "arrays.slice_expansion"
+name = "Array slicing ${arr[@]:offset:count}"
+spec = "Bash §6.7"
+script = '''
+arr=(a b c d e)
+echo "${arr[@]:1:3}"
+'''
+expected_stdout = "b c d\n"
+
+[[case]]
+id = "arrays.associative_declare_A"
+name = "Associative arrays with declare -A"
+spec = "Bash §6.7"
+script = '''
+declare -A map
+map[host]=potemkin
+map[port]=8080
+echo "host=${map[host]} port=${map[port]} len=${#map[@]} keys=${!map[@]}"
+'''
+expected_stdout = "host=potemkin port=8080 len=2 keys=host port\n"
+
+[[case]]
+id = "arrays.associative_compound_literal"
+name = "Associative array compound assignment ([k]=v)"
+spec = "Bash §6.7"
+script = '''
+declare -A colors=([red]="#f00" [blue]="#00f")
+colors[red]+="0"
+echo "${colors[red]}:${colors[blue]}"
+'''
+expected_stdout = "#f000:#00f\n"
+
+[[case]]
+id = "arrays.local_indexed_and_integer_declare"
+name = "local -a indexed array and declare -i integer arithmetic assignment"
+spec = "Bash §4.2 / §6.7"
+script = '''
+declare -i num=2+3*4
+num+=6
+fn() {
+    local -a items=("one two" three)
+    echo "in:${#items[@]}:${items[0]}:${items[1]}"
+}
+items=outer
+fn
+echo "num=$num out=$items"
+'''
+expected_stdout = "in:2:one two:three\nnum=20 out=outer\n"

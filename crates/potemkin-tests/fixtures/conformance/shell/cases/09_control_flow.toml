@@ -1,0 +1,105 @@
+suite = "control_flow"
+spec_refs = ["POSIX.1-2017 §2.9.4", "Osh spec/control-flow", "GNU Bash §3.2.5"]
+tier = "core"
+
+[[case]]
+id = "flow.if_elif_else"
+name = "if / elif / else branches and exit status"
+spec = "POSIX §2.9.4.4"
+script = '''
+check() {
+    if [ "$1" -eq 1 ]; then
+        echo "one"
+    elif [ "$1" -eq 2 ]; then
+        echo "two"
+    else
+        echo "other"
+    fi
+}
+check 1
+check 2
+check 9
+if false; then echo x; fi
+echo "empty_else=$?"
+'''
+expected_stdout = "one\ntwo\nother\nempty_else=0\n"
+
+[[case]]
+id = "flow.case_patterns_and_fallthrough"
+name = "case with | alternation, ;;, ;&, and ;;&"
+spec = "POSIX §2.9.4.3 / Bash §3.2.5.1"
+script = '''
+for x in cat dog bird; do
+    case "$x" in
+        cat|kitten) echo "feline" ;;
+        dog) printf 'canine->' ;&
+        wolf) echo "pack" ;;
+        *) echo "other" ;;
+    esac
+done
+
+case "ab" in
+    a*) printf 'A' ;;&
+    *b) printf 'B' ;;&
+    *z) printf 'Z' ;;
+esac
+printf '\n'
+'''
+expected_stdout = "feline\ncanine->pack\nother\nAB\n"
+
+[[case]]
+id = "flow.for_explicit_and_implicit_positional"
+name = "for loop over word list and implicit \"$@\""
+spec = "POSIX §2.9.4.2"
+script = '''
+set -- "p 1" "p 2"
+for item; do
+    printf '[%s]' "$item"
+done
+printf '\n'
+for n in x y z; do
+    printf '%s' "$n"
+done
+printf '\n'
+'''
+expected_stdout = "[p 1][p 2]\nxyz\n"
+
+[[case]]
+id = "flow.while_until_and_nested_break_continue"
+name = "while, until, and break N / continue N across nested loops"
+spec = "POSIX §2.9.4.5-6 / POSIX §2.14"
+script = '''
+i=0
+until [ "$i" -ge 3 ]; do
+    printf 'u%d ' "$i"
+    i=$((i + 1))
+done
+printf '\n'
+
+for a in 1 2 3; do
+    for b in x y z; do
+        if [ "$a" = 1 ] && [ "$b" = y ]; then
+            continue 2
+        fi
+        if [ "$a" = 3 ] && [ "$b" = y ]; then
+            break 2
+        fi
+        printf '%s%s ' "$a" "$b"
+    done
+done
+printf '\n'
+'''
+expected_stdout = "u0 u1 u2 \n1x 2x 2y 2z 3x \n"
+
+[[case]]
+id = "flow.c_style_for_loop"
+name = "C-style for (( init; cond; step ))"
+spec = "Bash §3.2.5.1"
+script = '''
+sum=0
+for (( i=1; i<=5; i++ )); do
+    sum=$((sum + i))
+done
+echo "sum=$sum"
+'''
+expected_stdout = "sum=15\n"

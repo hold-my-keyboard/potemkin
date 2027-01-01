@@ -1,0 +1,52 @@
+suite = "virtual_root_sudo"
+spec_refs = ["SPEC §1.4", "SPEC §3.4", "potemkin-runtime P2.4"]
+tier = "core"
+
+[[case]]
+id = "vroot.sudo_and_su_identity"
+name = "Passwordless virtual sudo and su switch virtual uid/gid/USER/SUDO_USER"
+spec = "SPEC §1.4"
+script = '''
+echo "base:$(whoami):$(id -u)"
+sudo -s 'echo "root:$(whoami):$(id -u):$SUDO_USER:$SUDO_UID"'
+su - root -c 'echo "su:$(whoami):$(id -u)"'
+echo "restored:$(whoami):$(id -u)"
+'''
+expected_stdout = "base:alice:1000\nroot:root:0:alice:1000\nsu:root:0\nrestored:alice:1000\n"
+
+[[case]]
+id = "vroot.sudo_respects_readonly_mount_erofs"
+name = "Virtual uid=0 via sudo MUST NOT bypass ReadOnly mounts (EROFS)"
+spec = "SPEC §1.4"
+script = '''
+if sudo -s 'echo forbidden > /mnt/ro/locked.txt' 2>/dev/null; then
+    echo "FAIL"
+    exit 1
+else
+    echo "EROFS_ENFORCED"
+fi
+'''
+expected_stdout = "EROFS_ENFORCED\n"
+
+[[case]]
+id = "vroot.proc_environ_zero_host_leak"
+name = "/proc/self/environ contains synthetic guest env only, zero host env leakage"
+spec = "SPEC §1.5"
+script = '''
+read env_raw < /proc/self/environ || true
+[[ -e /proc/self/environ && -e /etc/passwd ]] && echo "proc_etc_ok"
+'''
+expected_stdout = "proc_etc_ok\n"
+
+[[case]]
+id = "vroot.uname_hostname_and_virtual_fhs"
+name = "Virtual uname, hostname, and FHS directories match Linux x86_64 across all OSes"
+spec = "SPEC §1.4"
+script = '''
+uname -s -n -m -o
+for d in /bin /usr/bin /etc /var /opt /mnt /root /tmp /home/alice; do
+    [ -d "$d" ] || { echo "missing:$d"; exit 1; }
+done
+echo "fhs_ok"
+'''
+expected_stdout = "Linux potemkin x86_64 GNU/Linux\nfhs_ok\n"

@@ -1,0 +1,88 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/potemkin-vfs",
+  "crates/potemkin-net",
+  "crates/potemkin-vault",
+  "crates/potemkin-runtime",
+  "crates/potemkin-packs",
+  "crates/potemkin-harness",
+  "crates/potemkin",
+  "crates/potemkin-tui",
+  "crates/potemkin-tests",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+version = "0.1.0"
+repository = "https://github.com/hold-my-keyboard/potemkin"
+rust-version = "1.97"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+[workspace.dependencies]
+# Wasmtime & WASI
+wasmtime = "52.0.1"
+wasmtime-wasi = "52.0.1"
+wasmtime-wasi-http = "52.0.1"
+
+# VFS & Host Path Confinement
+cap-std = { version = "4.0.3", features = ["fs_utf8"] }
+
+# Shell AST / Evaluation (P2.1 spike target)
+brush-parser = "0.5.0"
+
+# Vault Crypto & Redaction
+argon2 = { version = "0.6.0", features = ["kdf", "zeroize"] }
+chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
+zeroize = { version = "1.9.2", features = ["derive"] }
+rand = "0.10.5"
+sha2 = "0.11.3"
+hex = "0.4.3"
+base64 = "0.23.1"
+percent-encoding = "2.3.2"
+
+# Networking & HTTP (`potemkin-net` uses hyper + tokio-rustls + IP-pinned connector; `reqwest` is `potemkin-tui` ONLY)
+ipnet = "2.12.3"
+url = "2.5.9"
+http = "1.6.0"
+hyper = { version = "1.13.1", features = ["client", "http1", "http2"] }
+hyper-util = { version = "0.1.23", features = ["client", "client-legacy", "http1", "http2", "tokio"] }
+http-body-util = "0.1.5"
+tokio-rustls = "0.26.6"
+webpki-roots = "1.0.12"
+rustls = "0.23.49"
+rustls-pki-types = "1.16.0"
+reqwest = { version = "0.13.6", default-features = false, features = ["json", "stream", "rustls"] }
+
+# Async, Serialization, Errors, Telemetry, CLI
+tokio = { version = "1.55.1", features = ["full"] }
+async-trait = "0.1.95"
+bytes = "1.12.2"
+futures = "0.3.34"
+thiserror = "2.0.29"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+toml = "1.2.3"
+clap = { version = "4.6.10", features = ["derive"] }
+lru = "0.19.4"
+
+# TUI (potemkin-tui ONLY)
+ratatui = "0.30.2"
+crossterm = "0.29.0"
+
+# Dev / Test Dependencies
+tempfile = "3.27.0"
+proptest = "1.12.0"
+insta = "1.49.0"

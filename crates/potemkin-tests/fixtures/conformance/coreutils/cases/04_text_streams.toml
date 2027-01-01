@@ -1,0 +1,207 @@
+# Text stream, column, sorting, set, math, path, and temp-file coreutils conformance cases.
+
+[[case]]
+id = "cat.line_numbers_and_stdin"
+util = "cat"
+description = "cat -n numbers lines across files and stdin (-)"
+setup_files = [
+  { path = "/workspace/a.txt", content = "alpha\nbeta\n" },
+  { path = "/workspace/b.txt", content = "gamma\n" },
+]
+script = "printf 'zero\\n' | cat -n - /workspace/a.txt /workspace/b.txt"
+expected_exit = 0
+expected_stdout_lines = [
+  "     1\tzero",
+  "     2\talpha",
+  "     3\tbeta",
+  "     4\tgamma",
+]
+
+[[case]]
+id = "head_tail.lines_bytes_and_offsets"
+util = "head"
+description = "head/tail handle -n, -c, negative -n -1, and +N offset"
+setup_files = [{ path = "/workspace/lines.txt", content = "L1\nL2\nL3\nL4\nL5\n" }]
+script = '''
+echo "H2=$(head -n 2 /workspace/lines.txt | tr '\n' ',')"
+echo "HM2=$(head -n -2 /workspace/lines.txt | tr '\n' ',')"
+echo "T2=$(tail -n 2 /workspace/lines.txt | tr '\n' ',')"
+echo "TP3=$(tail -n +3 /workspace/lines.txt | tr '\n' ',')"
+echo "HC=$(head -c 5 /workspace/lines.txt | tr '\n' '_')"
+echo "TC=$(tail -c 3 /workspace/lines.txt | tr '\n' '_')"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "H2=L1,L2,",
+  "HM2=L1,L2,L3,",
+  "T2=L4,L5,",
+  "TP3=L3,L4,L5,",
+  "HC=L1_L2",
+  "TC=L5_",
+]
+
+[[case]]
+id = "wc.lines_words_bytes"
+util = "wc"
+description = "wc -l, -w, -c count lines, whitespace-delimited words, and bytes"
+setup_files = [{ path = "/workspace/words.txt", content = "one two\nthree  four five\n" }]
+script = '''
+echo "L=$(wc -l < /workspace/words.txt | tr -d ' ')"
+echo "W=$(wc -w < /workspace/words.txt | tr -d ' ')"
+echo "C=$(wc -c < /workspace/words.txt | tr -d ' ')"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "L=2",
+  "W=5",
+  "C=25",
+]
+
+[[case]]
+id = "sort.numeric_reverse_unique_key_delim"
+util = "sort"
+description = "sort supports -n, -r, -u, -t delimiter, and -k key field"
+setup_files = [{ path = "/workspace/scores.csv", content = "bob:20\nalice:5\ncarol:100\nalice:5\ndave:12\n" }]
+script = '''
+echo "NUM_REV=$(sort -t: -k2,2nr /workspace/scores.csv | tr '\n' ',')"
+echo "UNIQ_K1=$(sort -t: -k1,1 -u /workspace/scores.csv | tr '\n' ',')"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "NUM_REV=carol:100,bob:20,dave:12,alice:5,alice:5,",
+  "UNIQ_K1=alice:5,bob:20,carol:100,dave:12,",
+]
+
+[[case]]
+id = "uniq.count_dups_unique"
+util = "uniq"
+description = "uniq handles -c, -d, and -u on sorted input"
+setup_files = [{ path = "/workspace/items.txt", content = "a\na\nb\nc\nc\nc\nd\n" }]
+script = '''
+echo "C=$(uniq -c /workspace/items.txt | tr -s ' ' | sed 's/^ //' | tr '\n' ',')"
+echo "D=$(uniq -d /workspace/items.txt | tr '\n' ',')"
+echo "U=$(uniq -u /workspace/items.txt | tr '\n' ',')"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "C=2 a,1 b,3 c,1 d,",
+  "D=a,c,",
+  "U=b,d,",
+]
+
+[[case]]
+id = "cut.delimiter_fields_and_chars"
+util = "cut"
+description = "cut extracts -d/-f fields and -c character ranges"
+setup_files = [{ path = "/workspace/tab.txt", content = "a:b:c:d\n1:2:3:4\n" }]
+script = '''
+echo "F=$(cut -d: -f2,4 /workspace/tab.txt | tr '\n' ',')"
+echo "C=$(cut -c1-3 /workspace/tab.txt | tr '\n' ',')"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "F=b:d,2:4,",
+  "C=a:b,1:2,",
+]
+
+[[case]]
+id = "tr.delete_squeeze_and_translate"
+util = "tr"
+description = "tr supports translation, -d deletion, and -s squeeze-repeats"
+script = '''
+echo "TRANS=$(printf 'abc123' | tr 'a-z' 'A-Z')"
+echo "DEL=$(printf 'a1b2c3' | tr -d '0-9')"
+echo "SQZ=$(printf 'hello   world\n\n\n' | tr -s ' \n' ' _')"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "TRANS=ABC123",
+  "DEL=abc",
+  "SQZ=hello world_",
+]
+
+[[case]]
+id = "tee.write_and_append"
+util = "tee"
+description = "tee writes stdout and files, and -a appends without truncating"
+script = '''
+printf 'first\n' | tee /workspace/t1.txt /workspace/t2.txt >/dev/null
+printf 'second\n' | tee -a /workspace/t1.txt
+echo "T1=$(cat /workspace/t1.txt | tr '\n' ',')"
+echo "T2=$(cat /workspace/t2.txt | tr '\n' ',')"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "second",
+  "T1=first,second,",
+  "T2=first,",
+]
+
+[[case]]
+id = "comm_join_paste.relational_and_line_ops"
+util = "comm"
+description = "comm compares sorted files, join joins on key field, paste merges columns"
+setup_files = [
+  { path = "/workspace/s1.txt", content = "a\nb\nc\n" },
+  { path = "/workspace/s2.txt", content = "b\nc\nd\n" },
+  { path = "/workspace/j1.txt", content = "1 alice\n2 bob\n" },
+  { path = "/workspace/j2.txt", content = "1 90\n2 80\n" },
+]
+script = '''
+echo "COMM12=$(comm -12 /workspace/s1.txt /workspace/s2.txt | tr '\n' ',')"
+echo "COMM23=$(comm -23 /workspace/s1.txt /workspace/s2.txt | tr '\n' ',')"
+echo "JOIN=$(join /workspace/j1.txt /workspace/j2.txt | tr '\n' ',')"
+echo "PASTE=$(paste -d, /workspace/s1.txt /workspace/s2.txt | tr '\n' ';')"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "COMM12=b,c,",
+  "COMM23=a,",
+  "JOIN=1 alice 90,2 bob 80,",
+  "PASTE=a,b;b,c;c,d;",
+]
+
+[[case]]
+id = "fold_fmt_nl_tac_shuf_seq_expr"
+util = "fold"
+description = "fold, fmt, nl, tac, shuf, seq, and expr behave per GNU/uutils specs"
+setup_files = [{ path = "/workspace/seq3.txt", content = "first\nsecond\nthird\n" }]
+script = '''
+echo "FOLD=$(printf 'abcdefghij\n' | fold -w 4 | tr '\n' ',')"
+echo "FMT=$(printf 'one two three four five six\n' | fmt -w 12 | tr '\n' '|')"
+echo "NL=$(nl -n rz -w 2 -s: /workspace/seq3.txt | tr '\n' ',')"
+echo "TAC=$(tac /workspace/seq3.txt | tr '\n' ',')"
+echo "SHUF_SORTED=$(seq 1 5 | shuf | sort -n | tr '\n' ',')"
+echo "SEQ=$(seq -s, 2 2 8)"
+echo "EXPR=$(expr 6 \* 7 + 1)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "FOLD=abcd,efgh,ij,",
+  "FMT=one two|three four|five six|",
+  "NL=01:first,02:second,03:third,",
+  "TAC=third,second,first,",
+  "SHUF_SORTED=1,2,3,4,5,",
+  "SEQ=2,4,6,8",
+  "EXPR=43",
+]
+
+[[case]]
+id = "basename_dirname_and_mktemp"
+util = "basename"
+description = "basename strips suffix, dirname extracts parent, mktemp creates unique file and -d dir"
+script = '''
+echo "BASE=$(basename /a/b/file.tar.gz .tar.gz)"
+echo "DIR=$(dirname /a/b/file.tar.gz)"
+f=$(mktemp /workspace/tmpfile.XXXXXX)
+d=$(mktemp -d /workspace/tmpdir.XXXXXX)
+echo "F_EXISTS=$([ -f "$f" ] && echo yes || echo no)"
+echo "D_EXISTS=$([ -d "$d" ] && echo yes || echo no)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "BASE=file",
+  "DIR=/a/b",
+  "F_EXISTS=yes",
+  "D_EXISTS=yes",
+]

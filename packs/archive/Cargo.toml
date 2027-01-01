@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "potemkin-archive"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "archive"
+path = "src/main.rs"
+
+[dependencies]
+flate2 = "1.1"
+tar = "0.4"
+walkdir = "2.5"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = "symbols"

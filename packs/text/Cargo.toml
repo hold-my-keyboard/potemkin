@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "potemkin-text"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "find"
+path = "src/bin/find.rs"
+
+[[bin]]
+name = "xargs"
+path = "src/bin/xargs.rs"
+
+[[bin]]
+name = "grep"
+path = "src/bin/grep.rs"
+
+[[bin]]
+name = "sed"
+path = "src/bin/sed.rs"
+
+[[bin]]
+name = "awk"
+path = "src/bin/awk.rs"
+
+[dependencies]
+findutils = "=0.11.0"
+regex = "1.11"
+walkdir = "2.5"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = "symbols"

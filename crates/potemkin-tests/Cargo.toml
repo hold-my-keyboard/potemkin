@@ -1,0 +1,40 @@
+[package]
+name = "potemkin-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Integration, conformance, parity, and adversarial security test suite for Potemkin"
+publish = false
+
+[dependencies]
+base64.workspace = true
+bytes.workspace = true
+futures.workspace = true
+hex.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+insta.workspace = true
+ipnet.workspace = true
+percent-encoding.workspace = true
+potemkin = { path = "../potemkin" }
+potemkin-harness = { path = "../potemkin-harness" }
+potemkin-net = { path = "../potemkin-net" }
+potemkin-packs = { path = "../potemkin-packs" }
+potemkin-runtime = { path = "../potemkin-runtime" }
+potemkin-vault = { path = "../potemkin-vault" }
+potemkin-vfs = { path = "../potemkin-vfs" }
+proptest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+toml.workspace = true
+url.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

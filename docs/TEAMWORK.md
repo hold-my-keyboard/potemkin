@@ -7,7 +7,7 @@
 
 ## 1. Before Launching `/teamwork`
 
-1. Open `/data/projects/hold-my-keyboard/potemkin` as the workspace.
+1. Open your local checkout of `potemkin` (`<repo-root>`) as the workspace.
 2. Check current progress in [PLAN.md](PLAN.md) (`Section 5` and `Section 6`).
 3. Verify local toolchain prerequisites:
    - Rust stable (`edition = "2024"`), `rustup target add wasm32-wasip1 wasm32-wasip2`

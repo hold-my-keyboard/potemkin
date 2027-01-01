@@ -1,0 +1,86 @@
+suite = "quoting"
+spec_refs = ["POSIX.1-2017 §2.2", "Osh spec/quote", "GNU Bash §3.1.2"]
+tier = "core"
+
+[[case]]
+id = "quoting.single_quotes_literal"
+name = "Single quotes preserve all characters literally"
+spec = "POSIX §2.2.2"
+script = '''
+x=hello
+echo '$x $(echo bad) $((1+2)) \n * ~ `date`'
+'''
+expected_stdout = "$x $(echo bad) $((1+2)) \\n * ~ `date`\n"
+
+[[case]]
+id = "quoting.double_quotes_preserve_whitespace_and_expand"
+name = "Double quotes expand vars/cmdsub/arith while preserving whitespace and glob chars"
+spec = "POSIX §2.2.3"
+script = '''
+x="a   b"
+echo "$x" "$(echo 'c  d')" "$((2+3))" "*.txt"
+'''
+expected_stdout = "a   b c  d 5 *.txt\n"
+
+[[case]]
+id = "quoting.double_quotes_backslash_specials"
+name = "Double quotes only treat backslash as special before $, `, \", \\, newline"
+spec = "POSIX §2.2.3"
+script = '''
+x=ok
+printf '%s\n' "\$x \`echo\` \"q\" \\ \a \n"
+'''
+expected_stdout = "$x `echo` \"q\" \\ \\a \\n\n"
+
+[[case]]
+id = "quoting.backslash_newline_line_continuation"
+name = "Backslash-newline outside single quotes joins physical lines"
+spec = "POSIX §2.2.1"
+script = '''
+ec\
+ho hel\
+lo "wor\
+ld"
+'''
+expected_stdout = "hello world\n"
+
+[[case]]
+id = "quoting.ansi_c_quoting"
+name = "ANSI-C $'...' decodes escape sequences including hex, octal, unicode, and control"
+spec = "Bash §3.1.2.4 / Oil spec/quote"
+script = '''
+printf '%s|' $'a\nb\tc' $'\x41\102' $'it\'s\\ok' $'\u0043'
+printf '\n'
+'''
+expected_stdout = "a\nb\tc|AB|it's\\ok|C|\n"
+
+[[case]]
+id = "quoting.adjacent_mixed_quotes"
+name = "Adjacent single, double, and ANSI-C quoted segments concatenate into one word"
+spec = "POSIX §2.2"
+script = '''
+v="mid"
+printf '%s\n' 'pre-'"$v"$'-post\nend'
+'''
+expected_stdout = "pre-mid-post\nend\n"
+
+[[case]]
+id = "quoting.empty_quoted_strings_preserved"
+name = "Empty quoted strings produce empty arguments rather than disappearing"
+spec = "POSIX §2.2"
+script = '''
+count_args() { echo "$#:$1:$2:$3"; }
+count_args "" '' "x"
+'''
+expected_stdout = "3:::x\n"
+
+[[case]]
+id = "quoting.nested_quotes_in_cmdsub"
+name = "Double quotes inside $(...) inside double quotes work independently"
+spec = "POSIX §2.6.3"
+script = '''
+x="a  b"
+res="$(printf '%s' "inner:$x")"
+echo "$res"
+'''
+expected_stdout = "inner:a  b\n"

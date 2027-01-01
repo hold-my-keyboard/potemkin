@@ -1,0 +1,102 @@
+suite = "redirections_heredocs"
+spec_refs = ["POSIX.1-2017 §2.7", "Osh spec/redirect", "GNU Bash §3.6"]
+tier = "core"
+
+[[case]]
+id = "redir.write_append_read_and_noclobber"
+name = ">, >>, <, and set -C noclobber with >|"
+spec = "POSIX §2.7"
+script = '''
+echo "one" > /tmp/r1.txt
+echo "two" >> /tmp/r1.txt
+set -C
+echo "nope" > /tmp/r1.txt 2>/dev/null || echo "blocked"
+echo "forced" >| /tmp/r1.txt
+set +C
+{ read line; echo "got:$line"; } < /tmp/r1.txt
+'''
+expected_stdout = "blocked\ngot:forced\n"
+
+[[case]]
+id = "redir.stderr_dup_and_combined"
+name = "2>&1, &>, and &>> redirect stdout and stderr properly"
+spec = "POSIX §2.7.6 / Bash §3.6.4"
+script = '''
+{ echo "out1"; echo "err1" >&2; } > /tmp/comb1.txt 2>&1
+{ echo "out2"; echo "err2" >&2; } &> /tmp/comb2.txt
+{ echo "out3"; echo "err3" >&2; } &>> /tmp/comb2.txt
+{
+    while read l; do echo "1:$l"; done < /tmp/comb1.txt
+    while read l; do echo "2:$l"; done < /tmp/comb2.txt
+}
+'''
+expected_stdout = "1:out1\n1:err1\n2:out2\n2:err2\n2:out3\n2:err3\n"
+
+[[case]]
+id = "redir.fd_three_and_close"
+name = "FD 3+ open/write/dup/close with exec"
+spec = "POSIX §2.7.5"
+script = '''
+exec 3> /tmp/fd_three.txt
+echo "alpha" >&3
+echo "beta" >&3
+exec 3>&-
+{ read a; read b; echo "$a+$b"; } < /tmp/fd_three.txt
+'''
+expected_stdout = "alpha+beta\n"
+
+[[case]]
+id = "redir.read_write_diamond"
+name = "<> opens file for read/write without truncating"
+spec = "POSIX §2.7.7"
+script = '''
+printf 'abcdef\n' > /tmp/rw.txt
+exec 4<> /tmp/rw.txt
+read line <&4
+exec 4>&-
+echo "rw:$line"
+'''
+expected_stdout = "rw:abcdef\n"
+
+[[case]]
+id = "redir.heredoc_expanded_vs_quoted_vs_strip_tabs"
+name = "<<EOF expands, <<'EOF' is literal, <<-EOF strips leading tabs"
+spec = "POSIX §2.7.4"
+script = '''
+who="world"
+read a <<EOF
+hello $who $((1+1))
+EOF
+read b <<'EOF'
+literal $who $((1+1))
+EOF
+read c <<-EOF
+		tab_stripped
+EOF
+echo "$a|$b|$c"
+'''
+expected_stdout = "hello world 2|literal $who $((1+1))|tab_stripped\n"
+
+[[case]]
+id = "redir.herestring_expands"
+name = "<<< herestring expands word and appends newline"
+spec = "Bash §3.6.7"
+script = '''
+v="potemkin"
+read line <<< "hi $v"
+echo "hs:$line"
+'''
+expected_stdout = "hs:hi potemkin\n"
+
+[[case]]
+id = "redir.compound_command_redirect"
+name = "Compound command redirections wrap entire block and restore fds afterward"
+spec = "POSIX §2.7"
+script = '''
+for i in 1 2 3; do
+    echo "row_$i"
+done > /tmp/loop_out.txt
+echo "after_loop"
+while read r; do echo "read:$r"; done < /tmp/loop_out.txt
+'''
+expected_stdout = "after_loop\nread:row_1\nread:row_2\nread:row_3\n"

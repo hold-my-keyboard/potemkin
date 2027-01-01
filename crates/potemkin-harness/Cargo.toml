@@ -1,0 +1,22 @@
+[package]
+name = "potemkin-harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Provider-agnostic AI tool definitions, streaming event bus, and session management for Potemkin"
+
+[dependencies]
+potemkin-net = { version = "0.1.0", path = "../potemkin-net" }
+potemkin-packs = { version = "0.1.0", path = "../potemkin-packs" }
+potemkin-runtime = { version = "0.1.0", path = "../potemkin-runtime" }
+potemkin-vault = { version = "0.1.0", path = "../potemkin-vault" }
+potemkin-vfs = { version = "0.1.0", path = "../potemkin-vfs" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,27 @@
+# Versioned expected skips for Potemkin Shell Conformance (`P5.1`–`P5.2`).
+# Only genuinely kernel-impossible / out-of-scope interactive TTY or OS process-group
+# features belong here; each entry MUST carry an explicit rationale.
+
+[[skip]]
+id = "job_control.fg_bg_sigtstp"
+category = "job_control"
+rationale = "Interactive TTY job control (fg, bg, Ctrl-Z/SIGTSTP, SIGSTOP, tcsetpgrp) is kernel/TTY-impossible in headless virtual WASI execution; non-interactive `&`, `wait`, and `jobs` are tested and supported."
+execute = false
+
+[[skip]]
+id = "signals.kill_sigstop_process_group"
+category = "signals"
+rationale = "OS-level process signal delivery (SIGSTOP/SIGCONT/SIGKILL across host PIDs and pgid) does not exist in Potemkin's cooperative async VirtualProcessTable; shell `trap` EXIT/ERR is tested and supported."
+execute = false
+
+[[skip]]
+id = "tty.interactive_dev_tty_termios"
+category = "tty"
+rationale = "Interactive `/dev/tty` raw termios / `[[ -t 0 ]]` terminal detection always reports non-TTY in headless sandbox execution."
+execute = false
+
+[[skip]]
+id = "limits.ulimit_kernel_rlimit"
+category = "limits"
+rationale = "POSIX/Bash `ulimit` kernel rlimit syscalls are replaced by Potemkin `ExecLimits` (memory, wall_timeout, max_processes, max_subshell_depth, max_output_bytes) enforced by the runtime."
+execute = false

@@ -1,0 +1,75 @@
+suite = "packs_external_interop"
+spec_refs = ["SPEC §4 P3/P5", "POSIX.1-2017"]
+tier = "heavy"
+
+[[case]]
+id = "packs.coreutils_text_pipeline_and_redirection"
+name = "Real coreutils + text Wasm packs work with shell pipes, redirections, and PIPESTATUS"
+spec = "SPEC §4 P5.2"
+requires_packs = true
+script = '''
+mkdir -p /workspace/p5_test
+printf 'cherry\napple\nbanana\napple\n' > /workspace/p5_test/fruits.txt
+cat /workspace/p5_test/fruits.txt | sort | uniq -c | wc -l | tr -d ' '
+grep -q 'missing_fruit' /workspace/p5_test/fruits.txt | cat
+echo "ps=${PIPESTATUS[0]}:${PIPESTATUS[1]}"
+'''
+expected_stdout = "3\nps=1:0\n"
+
+[[case]]
+id = "packs.prefix_env_assignment_visible_to_wasm_child"
+name = "Prefix assignment VAR=val env passes VAR only to invoked Wasm command"
+spec = "POSIX §2.9.1"
+requires_packs = true
+script = '''
+unset CONFORMANCE_TEMP_VAR
+CONFORMANCE_TEMP_VAR=scoped_val printenv CONFORMANCE_TEMP_VAR
+echo "after=${CONFORMANCE_TEMP_VAR:-unset}"
+'''
+expected_stdout = "scoped_val\nafter=unset\n"
+
+[[case]]
+id = "packs.sed_awk_jq_with_shell_quoting"
+name = "Shell quoting + command substitution + sed/awk/jq Wasm tools"
+spec = "POSIX §2.2 / SPEC §4 P5.2"
+requires_packs = true
+script = '''
+mkdir -p /workspace/p5_test
+printf '{"name":"potemkin","n":7}\n' > /workspace/p5_test/item.json
+jq_name=$(jq -r '.name' /workspace/p5_test/item.json)
+sed_out=$(printf 'hello world\n' | sed 's/world/wasm/')
+awk_out=$(printf '10 20 30\n' | awk '{print $1 + $2 + $3}')
+echo "$jq_name|$sed_out|$awk_out"
+'''
+expected_stdout = "potemkin|hello wasm|60\n"
+
+[[case]]
+id = "packs.shebang_exec_permissions_and_wasm_pipeline"
+name = "VFS executable mode controls [[ -x ]], 126 PermissionDenied, and shebang execution with Wasm tools"
+spec = "POSIX test / SPEC §4 P5.2"
+requires_packs = true
+setup_dirs = ["/workspace/p5_test"]
+setup_files = { "/workspace/p5_test/noexec.sh" = "#!/bin/sh\necho never\n", "/workspace/p5_test/runme.sh" = "#!/bin/sh\nprintf '%s' \"$1\" | tr 'a-z' 'A-Z'\nprintf '\\n'\n" }
+setup_modes = { "/workspace/p5_test/noexec.sh" = 420, "/workspace/p5_test/runme.sh" = 493 }
+script = '''
+if [[ -x /workspace/p5_test/noexec.sh ]]; then echo "FAIL_EXEC_BEFORE"; fi
+/workspace/p5_test/noexec.sh arg1 2>/dev/null
+echo "before_rc=$?"
+[[ -x /workspace/p5_test/runme.sh ]] && echo "now_exec"
+/workspace/p5_test/runme.sh wasm_ok
+'''
+expected_stdout = "before_rc=126\nnow_exec\nWASM_OK\n"
+
+[[case]]
+id = "packs.xargs_builtin_with_wasm_grep_and_echo"
+name = "find (Wasm) | xargs | grep (Wasm) end-to-end with shell variables"
+spec = "SPEC §4 P5.2"
+requires_packs = true
+script = '''
+mkdir -p /workspace/p5_find
+printf 'needle one\n' > /workspace/p5_find/a.txt
+printf 'haystack\n' > /workspace/p5_find/b.txt
+printf 'needle two\n' > /workspace/p5_find/c.log
+find /workspace/p5_find -type f -name '*.txt' | xargs grep -h 'needle'
+'''
+expected_stdout = "needle one\n"

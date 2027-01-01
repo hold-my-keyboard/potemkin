@@ -1,0 +1,72 @@
+version = "1"
+suite = "coreutils"
+
+[[skip]]
+id = "selinux.context_flag"
+category = "kernel-selinux"
+rationale = "WASI Preview 1/2 sandbox has no kernel SELinux security labels (--context / -Z)."
+
+[[skip]]
+id = "acl.getfacl_setfacl"
+category = "kernel-acl"
+rationale = "POSIX ACLs (getfacl/setfacl) are outside WASI and Potemkin VfsMount contracts."
+
+[[skip]]
+id = "xattr.extended_attributes"
+category = "kernel-xattr"
+rationale = "Filesystem extended attributes (xattr) are not supported over WASI."
+
+[[skip]]
+id = "mknod.block_char_special"
+category = "kernel-device"
+rationale = "mknod block/character special device creation is disabled in WASI; /dev is provided by DevFsMount."
+
+[[skip]]
+id = "fifo.mkfifo"
+category = "kernel-fifo"
+rationale = "mkfifo named pipe creation is excluded from uutils feat_wasm and WASI p1."
+
+[[skip]]
+id = "network_utmp.who_users_w"
+category = "kernel-utmp"
+rationale = "Kernel utmp/wtmp login session accounting (who, users, w) does not exist in single-sandbox WASI."
+
+[[skip]]
+id = "chown.cross_user_kernel"
+category = "wasi-syscall"
+rationale = "uutils chown/chgrp are excluded from feat_wasm because WASI Preview 1 has no chown syscall."
+
+[[skip]]
+id = "dd.direct_io_flags"
+category = "kernel-block"
+rationale = "O_DIRECT / iflag=direct / oflag=direct kernel page-cache bypass is inapplicable to virtualized VFS."
+
+[[skip]]
+id = "dd.blocks_skip_seek_and_notrunc"
+category = "wasi-threads"
+rationale = "uutils uu_dd 0.13.0 unconditionally calls std::thread::spawn, which returns ENOTSUP (code 58) on single-threaded wasm32-wasip1."
+
+[[skip]]
+id = "env.child_exec_subcommand"
+category = "wasi-exec"
+rationale = "env spawning a child executable requires fork/exec, which is unsupported on WASI Preview 1 (ENOTSUP); standalone env and printenv are tested."
+
+[[skip]]
+id = "find.exec_subcommand"
+category = "wasi-exec"
+rationale = "find -exec spawning a child executable requires fork/exec, which is unsupported on WASI Preview 1 (ENOTSUP); use find | xargs."
+
+[[skip]]
+id = "stat.unix_mode_bits_and_nlink_wasi_p1"
+category = "wasi-p1-abi"
+rationale = "wasi_snapshot_preview1 filestat lacks Unix mode bits and coreutils.wasm wasi_applets reports nlink=1 under #[cfg(not(unix))]; exact mode and nlink are verified directly on VirtualRoot."
+
+[[skip]]
+id = "chmod.wasi_p1_mode_persistence"
+category = "wasi-p1-abi"
+rationale = "wasi_snapshot_preview1 lacks path_chmod so mode changes do not persist across WASI guest invocations; VirtualRoot::set_mode_with_ctx and EROFS are verified directly."
+
+[[skip]]
+id = "wasi_vfs_adapter.abs_symlink_from_subdir_preopen"
+category = "wasi-preopen"
+rationale = "potemkin-runtime VfsAdapter::resolve_path rejects absolute symlink targets opened relative to a non-root preopen (/workspace); relative symlinks, readlink/realpath, and VirtualRoot cross-mount dereference are verified."

@@ -1,0 +1,102 @@
+suite = "cmd_sub_and_arith"
+spec_refs = ["POSIX.1-2017 §2.6.3", "POSIX.1-2017 §2.6.4", "Osh spec/arith", "Osh spec/command-sub"]
+tier = "core"
+
+[[case]]
+id = "cmdsub.nested_and_trailing_newlines"
+name = "Command substitution strips all trailing newlines and nests cleanly"
+spec = "POSIX §2.6.3"
+script = '''
+x=$(printf 'a\nb\n\n\n')
+y=$(echo "outer-$(echo "inner-$((1+2))")")
+printf '[%s]|[%s]\n' "$x" "$y"
+'''
+expected_stdout = "[a\nb]|[outer-inner-3]\n"
+
+[[case]]
+id = "cmdsub.backticks_and_escaping"
+name = "Legacy backtick command substitution works including nested escaped backticks"
+spec = "POSIX §2.6.3"
+script = '''
+res=`echo "bt:\`echo nested\`"`
+echo "$res"
+'''
+expected_stdout = "bt:nested\n"
+
+[[case]]
+id = "cmdsub.preserves_exit_status_on_assignment"
+name = "Assignment with command substitution preserves command substitution exit status"
+spec = "POSIX §2.9.1"
+script = '''
+out=$(printf 'ok'; exit 42)
+echo "rc=$? out=$out"
+'''
+expected_stdout = "rc=42 out=ok\n"
+
+[[case]]
+id = "arith.precedence_bitwise_shift_ternary"
+name = "Arithmetic handles precedence, bitwise, shifts, power, and ternary"
+spec = "POSIX §2.6.4 / Bash §6.5"
+script = '''
+echo $((2 + 3 * 4))
+echo $(((1 << 4) | 3))
+echo $((0xff & 0x0f))
+echo $((2 ** 8))
+echo $((10 > 20 ? 111 : 222))
+'''
+expected_stdout = "14\n19\n15\n256\n222\n"
+
+[[case]]
+id = "arith.short_circuit_and_side_effects"
+name = "Arithmetic && and || short-circuit without evaluating RHS side effects"
+spec = "POSIX §2.6.4"
+script = '''
+a=0 b=0
+echo $((0 && (a=5))) "$a"
+echo $((1 || (b=7))) "$b"
+'''
+expected_stdout = "0 0\n1 0\n"
+
+[[case]]
+id = "arith.pre_post_inc_dec_and_comma"
+name = "Pre/post ++/-- and comma operator inside $((...)) and ((...))"
+spec = "Bash §6.5"
+script = '''
+x=5
+echo $((x++)) "$x" $((++x)) "$x" $((--x, x * 2))
+(( x += 10 ))
+echo "$x"
+'''
+expected_stdout = "5 6 7 7 12\n16\n"
+
+[[case]]
+id = "arith.compound_command_exit_codes"
+name = "(( expr )) exits 0 for non-zero and 1 for zero"
+spec = "Bash §3.2.5.1"
+script = '''
+(( 0 )); echo "zero=$?"
+(( 42 )); echo "nonzero=$?"
+'''
+expected_stdout = "zero=1\nnonzero=0\n"
+
+[[case]]
+id = "arith.dynamic_variable_indirection"
+name = "Arithmetic evaluates variable contents as arithmetic expressions"
+spec = "Bash §6.5"
+script = '''
+a=3
+expr="a * 4 + 1"
+echo $((expr + 2))
+'''
+expected_stdout = "15\n"
+
+[[case]]
+id = "arith.division_by_zero_fails"
+name = "Division by zero inside $((...)) fails cleanly without crashing"
+spec = "POSIX §2.6.4"
+script = '''
+( echo $((10 / 0)) ) 2>/dev/null
+echo "rc=$?"
+'''
+expected_status = 0
+expected_stdout = "rc=1\n"

@@ -1,0 +1,134 @@
+suite = "parameter_expansion"
+spec_refs = ["POSIX.1-2017 §2.6.2", "Osh spec/var-op-*", "GNU Bash §3.5.3"]
+tier = "core"
+
+[[case]]
+id = "param.default_colon_vs_no_colon"
+name = "${var:-def} vs ${var-def} distinguishes unset from empty"
+spec = "POSIX §2.6.2"
+script = '''
+unset u
+empty=""
+setv="ok"
+echo "${u:-d1}|${empty:-d2}|${setv:-d3}"
+echo "${u-d1}|${empty-d2}|${setv-d3}"
+'''
+expected_stdout = "d1|d2|ok\nd1||ok\n"
+
+[[case]]
+id = "param.assign_default"
+name = "${var:=def} and ${var=def} assign only when unset (or empty with colon)"
+spec = "POSIX §2.6.2"
+script = '''
+unset a
+b=""
+echo "${a:=x}:$a|${b=y}:$b|${b:=z}:$b"
+'''
+expected_stdout = "x:x|:|z:z\n"
+
+[[case]]
+id = "param.alternative_value"
+name = "${var:+alt} and ${var+alt}"
+spec = "POSIX §2.6.2"
+script = '''
+unset u
+e=""
+s="yes"
+echo "[${u:+A}][${e:+A}][${s:+A}]"
+echo "[${u+A}][${e+A}][${s+A}]"
+'''
+expected_stdout = "[][][A]\n[][A][A]\n"
+
+[[case]]
+id = "param.indicate_error_message"
+name = "${var:?msg} fails with error message when unset or empty"
+spec = "POSIX §2.6.2"
+script = '''
+unset u
+( echo "${u:?missing_u}" ) 2>/tmp/err.txt
+rc=$?
+echo "rc=$rc"
+'''
+expected_status = 0
+expected_stdout = "rc=1\n"
+
+[[case]]
+id = "param.length_scalar_and_unicode"
+name = "${#var} returns character length of scalar parameter"
+spec = "POSIX §2.6.2"
+script = '''
+a="hello"
+b=""
+c="café"
+echo "${#a}:${#b}:${#c}:${#unset_v}"
+'''
+expected_stdout = "5:0:4:0\n"
+
+[[case]]
+id = "param.prefix_suffix_stripping"
+name = "${var#pat}, ${var##pat}, ${var%pat}, ${var%%pat}"
+spec = "POSIX §2.6.2 / Oil spec/var-op-strip"
+script = '''
+p="/usr/local/bin/tool"
+f="archive.tar.gz"
+echo "${p#*/}|${p##*/}"
+echo "${f%.*}|${f%%.*}"
+'''
+expected_stdout = "usr/local/bin/tool|tool\narchive.tar|archive\n"
+
+[[case]]
+id = "param.pattern_substitution"
+name = "${var/pat/rep}, ${var//pat/rep}, ${var/#pat/rep}, ${var/%pat/rep}"
+spec = "Bash §3.5.3 / Oil spec/var-op-patsub"
+script = '''
+s="foo bar foo baz foo"
+echo "${s/foo/X}"
+echo "${s//foo/X}"
+echo "${s/#foo/HEAD}"
+echo "${s/%foo/TAIL}"
+'''
+expected_stdout = "X bar foo baz foo\nX bar X baz X\nHEAD bar foo baz foo\nfoo bar foo baz TAIL\n"
+
+[[case]]
+id = "param.substring_slicing"
+name = "${var:offset:length} including negative offset and length"
+spec = "Bash §3.5.3 / Oil spec/var-op-slice"
+script = '''
+s="abcdefg"
+echo "${s:2}|${s:2:3}|${s: -3}|${s:1:-2}"
+'''
+expected_stdout = "cdefg|cde|efg|bcde\n"
+
+[[case]]
+id = "param.case_modification"
+name = "${var^}, ${var^^}, ${var,}, ${var,,}"
+spec = "Bash §3.5.3"
+script = '''
+w="helloWorld"
+echo "${w^}|${w^^}|${w,}|${w,,}"
+'''
+expected_stdout = "HelloWorld|HELLOWORLD|helloWorld|helloworld\n"
+
+[[case]]
+id = "param.indirect_expansion"
+name = "${!ref} indirect parameter expansion"
+spec = "Bash §3.5.3"
+script = '''
+target="value_42"
+ref="target"
+echo "${!ref}"
+'''
+expected_stdout = "value_42\n"
+
+[[case]]
+id = "param.prefix_names_and_transform"
+name = "${!prefix*} and ${var@U} / ${var@L} / ${var@Q}"
+spec = "Bash §3.5.3"
+script = '''
+pf_one=1
+pf_two=2
+echo "${!pf_*}"
+msg="hi 'there'"
+echo "${msg@U}|${msg@L}|${msg@Q}"
+'''
+expected_stdout = "pf_one pf_two\nHI 'THERE'|hi 'there'|'hi '\\''there'\\'''\n"

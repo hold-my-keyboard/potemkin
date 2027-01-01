@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "exit_code": 0,
+  "stdout": "alpha\nbeta\ngamma\nbar one\npotemkin-parity\n68df635d6471c0907a8ef4e5d141042eba3a27a206c381bb7e8ad10683fecb41  /workspace/in/v1.txt\n1c1\n< foo one\n---\n> foo two\nDIFF_RC=1\npotemkin\n",
+  "stderr": "",
+  "workspace_tree": [
+    {
+      "path": "/in",
+      "kind": "Dir",
+      "size": 0,
+      "text": null
+    },
+    {
+      "path": "/in/a.json",
+      "kind": "File",
+      "size": 45,
+      "text": "{\"kind\":\"alpha\",\"n\":1}\n{\"kind\":\"beta\",\"n\":2}\n"
+    },
+    {
+      "path": "/in/b.json",
+      "kind": "File",
+      "size": 45,
+      "text": "{\"kind\":\"beta\",\"n\":2}\n{\"kind\":\"gamma\",\"n\":3}\n"
+    },
+    {
+      "path": "/in/v1.txt",
+      "kind": "File",
+      "size": 15,
+      "text": "foo one\nshared\n"
+    },
+    {
+      "path": "/in/v2.txt",
+      "kind": "File",
+      "size": 15,
+      "text": "foo two\nshared\n"
+    },
+    {
+      "path": "/out",
+      "kind": "Dir",
+      "size": 0,
+      "text": null
+    },
+    {
+      "path": "/out/moved.txt",
+      "kind": "File",
+      "size": 15,
+      "text": "foo one\nshared\n"
+    }
+  ]
+}

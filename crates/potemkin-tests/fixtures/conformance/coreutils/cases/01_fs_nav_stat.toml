@@ -1,0 +1,151 @@
+# Filesystem navigation, metadata inspection, and symlink resolution conformance cases.
+
+[[case]]
+id = "ls.one_per_line_and_sorting"
+util = "ls"
+description = "ls -1 lists entries in sorted lexicographical order excluding hidden files"
+setup_files = [
+  { path = "/workspace/d/zebra.txt", content = "z" },
+  { path = "/workspace/d/alpha.txt", content = "a" },
+  { path = "/workspace/d/middle.txt", content = "m" },
+  { path = "/workspace/d/.hidden", content = "h" },
+]
+script = "ls -1 /workspace/d"
+expected_exit = 0
+expected_stdout_lines = ["alpha.txt", "middle.txt", "zebra.txt"]
+
+[[case]]
+id = "ls.la_hidden_permissions_and_symlinks"
+util = "ls"
+description = "ls -la includes hidden files, permissions, directories, and symlink targets"
+setup_dirs = [{ path = "/workspace/d/sub", mode = 0o750 }]
+setup_files = [
+  { path = "/workspace/d/.env", content = "K=V", mode = 0o600 },
+  { path = "/workspace/d/run.sh", content = "#!/bin/sh\n", mode = 0o755 },
+]
+setup_symlinks = [{ target = "run.sh", link = "/workspace/d/link.sh" }]
+script = "ls -la /workspace/d"
+expected_exit = 0
+expected_stdout_contains = [
+  ".env",
+  "run.sh",
+  "sub",
+  "link.sh -> run.sh",
+  "lr-x",
+]
+
+[[case]]
+id = "ls.recursive_R"
+util = "ls"
+description = "ls -R traverses nested subdirectories"
+setup_files = [
+  { path = "/workspace/tree/top.txt", content = "1" },
+  { path = "/workspace/tree/sub/nested.txt", content = "2" },
+  { path = "/workspace/tree/sub/deep/leaf.txt", content = "3" },
+]
+script = "ls -R /workspace/tree"
+expected_exit = 0
+expected_stdout_contains = [
+  "/workspace/tree:",
+  "top.txt",
+  "/workspace/tree/sub:",
+  "nested.txt",
+  "/workspace/tree/sub/deep:",
+  "leaf.txt",
+]
+
+[[case]]
+id = "stat.file_and_symlink_vs_dereference"
+util = "stat"
+description = "stat inspects symlink itself by default and target with -L"
+setup_files = [{ path = "/workspace/real.txt", content = "hello-stat\n", mode = 0o640 }]
+setup_symlinks = [{ target = "real.txt", link = "/workspace/sym.txt" }]
+script = '''
+echo "NOL=$(stat -c '%F:%s' /workspace/sym.txt)"
+echo "DEREF=$(stat -L -c '%F:%s' /workspace/sym.txt)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "NOL=symbolic link:8",
+  "DEREF=regular file:11",
+]
+
+[[case]]
+id = "readlink.raw_and_canonical_f"
+util = "readlink"
+description = "readlink prints raw target; readlink -f canonicalizes multi-hop relative symlinks"
+setup_files = [{ path = "/workspace/a/b/target.txt", content = "ok" }]
+setup_symlinks = [
+  { target = "b/target.txt", link = "/workspace/a/hop1" },
+  { target = "a/hop1", link = "/workspace/hop2" },
+]
+script = '''
+echo "RAW=$(readlink /workspace/hop2)"
+echo "CANON=$(readlink -f /workspace/hop2)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "RAW=a/hop1",
+  "CANON=/workspace/a/b/target.txt",
+]
+
+[[case]]
+id = "readlink.broken_symlink_and_f"
+util = "readlink"
+description = "readlink succeeds on broken symlink; readlink -f resolves existing parent and leaf"
+setup_dirs = [{ path = "/workspace/dir" }]
+setup_symlinks = [{ target = "/workspace/dir/missing.txt", link = "/workspace/dangling" }]
+script = '''
+echo "RAW=$(readlink /workspace/dangling)"
+echo "CANON_F=$(readlink -f /workspace/dangling)"
+set +e
+readlink -e /workspace/dangling >/dev/null 2>&1
+echo "CANON_E_RC=$?"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "RAW=/workspace/dir/missing.txt",
+  "CANON_F=/workspace/dir/missing.txt",
+  "CANON_E_RC=1",
+]
+
+[[case]]
+id = "realpath.relative_and_cross_mount"
+util = "realpath"
+description = "realpath resolves .., symlinks, and cross-mount symlinks (/workspace -> /tmp and /etc/mtab -> /proc/mounts)"
+setup_files = [{ path = "/tmp/cross_target.txt", content = "from-tmp" }]
+setup_symlinks = [{ target = "/tmp/cross_target.txt", link = "/workspace/to_tmp" }]
+script = '''
+echo "RAW=$(readlink /workspace/to_tmp)"
+echo "CROSS=$(realpath /workspace/to_tmp)"
+echo "MTAB=$(realpath /etc/mtab)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "RAW=/tmp/cross_target.txt",
+  "CROSS=/tmp/cross_target.txt",
+  "MTAB=/proc/mounts",
+]
+
+[[case]]
+id = "symlink.eloop_detection"
+util = "readlink"
+description = "Mutually recursive symlinks trigger ELOOP failure on cat / readlink -f / realpath"
+setup_symlinks = [
+  { target = "/workspace/loop_b", link = "/workspace/loop_a" },
+  { target = "/workspace/loop_a", link = "/workspace/loop_b" },
+]
+script = '''
+set +e
+cat /workspace/loop_a >/dev/null 2>/workspace/cat.err
+cat_rc=$?
+realpath /workspace/loop_a >/dev/null 2>/workspace/rp.err
+rp_rc=$?
+echo "CAT_RC=$cat_rc"
+echo "RP_RC=$rp_rc"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "CAT_RC=1",
+  "RP_RC=1",
+]

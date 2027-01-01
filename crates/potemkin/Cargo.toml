@@ -1,0 +1,38 @@
+[package]
+name = "potemkin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Embeddable cross-platform faux-Linux POSIX sandbox and AI harness powered by Wasmtime"
+readme = "../../README.md"
+
+[features]
+default = ["coreutils", "harness"]
+coreutils = []
+python = []
+audio = []
+ffmpeg = []
+vault-crypto = []
+harness = []
+embed-coreutils = []
+embed-python = []
+embed-audio = []
+
+[dependencies]
+potemkin-harness = { version = "0.1.0", path = "../potemkin-harness" }
+potemkin-net = { version = "0.1.0", path = "../potemkin-net" }
+potemkin-packs = { version = "0.1.0", path = "../potemkin-packs" }
+potemkin-runtime = { version = "0.1.0", path = "../potemkin-runtime" }
+potemkin-vault = { version = "0.1.0", path = "../potemkin-vault" }
+potemkin-vfs = { version = "0.1.0", path = "../potemkin-vfs" }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

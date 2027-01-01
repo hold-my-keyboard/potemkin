@@ -1,0 +1,128 @@
+# Metadata, permissions, timestamps, truncate, and dd conformance cases.
+
+[[case]]
+id = "chmod.octal_symbolic_and_verbose"
+util = "chmod"
+description = "chmod parses octal and symbolic mode specifications and updates permissions"
+setup_files = [{ path = "/workspace/script.sh", content = "#!/bin/sh\n", mode = 0o644 }]
+script = '''
+chmod -v 755 /workspace/script.sh
+chmod -v u-x,go-r /workspace/script.sh
+set +e
+chmod 644 /workspace/does_not_exist 2>/dev/null
+echo "MISSING_RC=$?"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "mode of '/workspace/script.sh' changed to 0755",
+  "mode of '/workspace/script.sh' changed to 0400",
+  "MISSING_RC=1",
+]
+
+[[case]]
+id = "readonly_mount.erofs_enforcement"
+util = "chmod"
+description = "Mutations against ReadOnly mount fail with EROFS / Read-only file system even for root"
+mount = "ro"
+script = '''
+set +e
+touch /ro/newfile.txt 2>/workspace/t.err
+echo "TOUCH_RC=$?"
+rm /ro/seeded.txt 2>/workspace/rm.err
+echo "RM_RC=$?"
+mkdir /ro/subdir 2>/workspace/mk.err
+echo "MKDIR_RC=$?"
+truncate -s 0 /ro/seeded.txt 2>/workspace/tr.err
+echo "TRUNC_RC=$?"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "TOUCH_RC=1",
+  "RM_RC=1",
+  "MKDIR_RC=1",
+  "TRUNC_RC=1",
+]
+expected_files = [
+  { path = "/ro/seeded.txt", exists = true, content = "immutable-ro-data" },
+  { path = "/ro/newfile.txt", exists = false },
+]
+
+[[case]]
+id = "touch.create_reference_and_date"
+util = "touch"
+description = "touch creates empty files, sets explicit -d timestamps, and copies -r reference timestamps"
+setup_files = [{ path = "/workspace/ref.txt", content = "ref" }]
+script = '''
+touch /workspace/created.txt
+touch -d '2024-01-15T12:00:00Z' /workspace/ref.txt
+touch -r /workspace/ref.txt /workspace/created.txt
+echo "REF_Y=$(stat -c '%Y' /workspace/ref.txt)"
+echo "CREATED_Y=$(stat -c '%Y' /workspace/created.txt)"
+echo "SIZE=$(stat -c '%s' /workspace/created.txt)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "REF_Y=1705320000",
+  "CREATED_Y=1705320000",
+  "SIZE=0",
+]
+
+[[case]]
+id = "touch.dangling_symlink_creates_target"
+util = "touch"
+description = "touch on a dangling symlink whose parent exists creates the target file rather than replacing the symlink"
+setup_dirs = [{ path = "/workspace/sub" }]
+setup_symlinks = [{ target = "sub/target.txt", link = "/workspace/dangling" }]
+script = '''
+touch /workspace/dangling
+echo "LINK_TYPE=$(stat -c '%F' /workspace/dangling)"
+echo "TARGET_TYPE=$(stat -c '%F' /workspace/sub/target.txt)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "LINK_TYPE=symbolic link",
+  "TARGET_TYPE=regular empty file",
+]
+
+[[case]]
+id = "truncate.shrink_extend_and_relative"
+util = "truncate"
+description = "truncate -s shrinks, zero-extends, and applies +N / -N relative sizes"
+setup_files = [{ path = "/workspace/buf.bin", content = "abcdefghij" }]
+script = '''
+truncate -s 4 /workspace/buf.bin
+echo "S4=$(cat /workspace/buf.bin):$(stat -c '%s' /workspace/buf.bin)"
+truncate -s +6 /workspace/buf.bin
+echo "S10=$(stat -c '%s' /workspace/buf.bin)"
+truncate -s -3 /workspace/buf.bin
+echo "S7=$(stat -c '%s' /workspace/buf.bin)"
+truncate -s 5 /workspace/new_trunc.bin
+echo "NEW=$(stat -c '%s' /workspace/new_trunc.bin)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "S4=abcd:4",
+  "S10=10",
+  "S7=7",
+  "NEW=5",
+]
+
+[[case]]
+id = "dd.blocks_skip_seek_and_notrunc"
+util = "dd"
+description = "dd handles bs, count, skip, seek, and conv=notrunc accurately"
+setup_files = [
+  { path = "/workspace/in.dat", content = "0123456789ABCDEF" },
+  { path = "/workspace/out.dat", content = "XXXXXXXXXXXX" },
+]
+script = '''
+dd if=/workspace/in.dat of=/workspace/slice.dat bs=4 count=2 skip=1 status=none
+echo "SLICE=$(cat /workspace/slice.dat)"
+dd if=/workspace/in.dat of=/workspace/out.dat bs=4 count=1 seek=1 conv=notrunc status=none
+echo "PATCHED=$(cat /workspace/out.dat)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "SLICE=456789AB",
+  "PATCHED=XXXX0123XXXX",
+]

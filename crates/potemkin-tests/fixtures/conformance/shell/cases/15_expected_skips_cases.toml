@@ -1,0 +1,42 @@
+suite = "out_of_scope_skips"
+spec_refs = ["POSIX.1-2017 §2.11", "GNU Bash §7"]
+tier = "core"
+
+[[case]]
+id = "job_control.fg_bg_sigtstp"
+name = "Interactive TTY fg/bg/SIGTSTP job control"
+spec = "POSIX §2.11 / Bash §7"
+script = '''
+sleep 10 &
+fg %1
+'''
+expected_status = 0
+
+[[case]]
+id = "signals.kill_sigstop_process_group"
+name = "OS signal delivery SIGSTOP/SIGCONT across process groups"
+spec = "POSIX kill"
+script = '''
+sleep 10 &
+kill -STOP $!
+kill -CONT $!
+'''
+expected_status = 0
+
+[[case]]
+id = "tty.interactive_dev_tty_termios"
+name = "Interactive terminal detection [ -t 0 ] and /dev/tty termios"
+spec = "POSIX test -t"
+script = '''
+[ -t 0 ]
+'''
+expected_status = 0
+
+[[case]]
+id = "limits.ulimit_kernel_rlimit"
+name = "POSIX ulimit kernel rlimit interface"
+spec = "POSIX ulimit"
+script = '''
+ulimit -n 256
+'''
+expected_status = 0

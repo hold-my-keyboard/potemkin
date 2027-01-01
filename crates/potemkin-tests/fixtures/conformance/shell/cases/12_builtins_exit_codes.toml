@@ -1,0 +1,127 @@
+suite = "builtins_exit_codes"
+spec_refs = ["POSIX.1-2017 §2.14", "Osh spec/builtin-*", "GNU Bash §4"]
+tier = "core"
+
+[[case]]
+id = "builtins.shift_and_set_positional"
+name = "set -- and shift N manipulate positional parameters and error when N > $#"
+spec = "POSIX §2.14"
+script = '''
+set -- a b c d
+shift
+echo "$#:$1:$*"
+shift 2
+echo "$#:$1"
+shift 5 2>/dev/null
+echo "over_rc=$?"
+'''
+expected_stdout = "3:b:b c d\n1:d\nover_rc=1\n"
+
+[[case]]
+id = "builtins.getopts_clustered_and_args"
+name = "getopts handles flags, arguments, clustered options, and silent : mode"
+spec = "POSIX getopts"
+script = '''
+parse() {
+    OPTIND=1
+    while getopts ":ab:c" opt; do
+        echo "opt=$opt arg=${OPTARG:-} ind=$OPTIND"
+    done
+    shift $((OPTIND - 1))
+    echo "rem=$*"
+}
+parse -ac -b val rest1 rest2
+parse -bmissing 2>/dev/null || true
+parse -x 2>/dev/null || true
+'''
+expected_stdout = "opt=a arg= ind=1\nopt=c arg= ind=2\nopt=b arg=val ind=4\nrem=rest1 rest2\nopt=b arg=missing ind=2\nrem=\nopt=? arg=x ind=2\nrem=\n"
+
+[[case]]
+id = "builtins.printf_formats_and_v_flag"
+name = "printf supports %s, %d, %x, %o, %b, %.2f, -v var, and format reuse"
+spec = "POSIX printf / Bash §4.2"
+script = '''
+printf '%s-%04d-%x-%o\n' hi 7 255 64
+printf '%s\n' one two
+printf '%.2f\n' 3.14159
+printf -v saved 'k=%b' 'a\tb'
+echo "saved=$saved"
+'''
+expected_stdout = "hi-0007-ff-100\none\ntwo\n3.14\nsaved=k=a\tb\n"
+
+[[case]]
+id = "builtins.read_raw_delim_and_array"
+name = "read -r, read without -r, read -d, read -a, and EOF handling"
+spec = "POSIX read / Bash §4.2"
+script = '''
+printf 'a\\nb\n' | { read -r x; echo "r:$x"; }
+printf 'a\\b\n' | { read x; echo "nor:$x"; }
+printf 'one,two,three' | { read -d , a; read -d , b; echo "$a|$b"; }
+printf 'p q r\n' | { read -a arr; echo "arr:${arr[0]}:${arr[1]}:${arr[2]}:${#arr[@]}"; }
+'''
+expected_stdout = "r:a\\nb\nnor:ab\none|two\narr:p:q:r:3\n"
+
+[[case]]
+id = "builtins.eval_source_and_alias"
+name = "eval, source / ., and alias / unalias"
+spec = "POSIX §2.14 / §2.3.1"
+script = '''
+k=greeting
+eval "$k='hello world'"
+echo "$greeting"
+
+cat_script='echo "sourced:$1"'
+printf '%s\n' "$cat_script" > /tmp/inc.sh
+. /tmp/inc.sh arg42
+
+alias sayhi='echo hi_alias'
+sayhi
+unalias sayhi
+'''
+expected_stdout = "hello world\nsourced:arg42\nhi_alias\n"
+
+[[case]]
+id = "builtins.umask_and_type_command"
+name = "umask octal/symbolic and type / command -v"
+spec = "POSIX umask / command"
+script = '''
+umask 027
+umask
+umask -S
+type -t echo
+type -t while || true
+'''
+expected_stdout = "0027\nu=rwx,g=rx,o=\nbuiltin\n"
+
+[[case]]
+id = "builtins.trap_exit_and_err"
+name = "trap executes EXIT and ERR handlers"
+spec = "POSIX §2.14 / Bash §4.2"
+script = '''
+trap 'echo "err_caught:$?"' ERR
+trap 'echo "exit_caught"' EXIT
+false
+echo "after_false"
+'''
+expected_stdout = "err_caught:1\nafter_false\nexit_caught\n"
+
+[[case]]
+id = "builtins.exit_codes_127_126_and_nounset"
+name = "Exit code 127 for missing cmd, 126 for dir/non-exec, and set -u nounset"
+spec = "POSIX §2.8.2"
+setup_dirs = ["/tmp/adir"]
+script = '''
+no_such_command_xyz 2>/dev/null
+echo "missing=$?"
+
+/tmp/adir 2>/dev/null
+echo "isdir=$?"
+
+printf '#!/bin/sh\necho hi\n' > /tmp/noexec.sh
+/tmp/noexec.sh 2>/dev/null
+echo "noexec=$?"
+
+( set -u; echo "$definitely_unset_var" ) 2>/dev/null
+echo "nounset=$?"
+'''
+expected_stdout = "missing=127\nisdir=126\nnoexec=126\nnounset=1\n"

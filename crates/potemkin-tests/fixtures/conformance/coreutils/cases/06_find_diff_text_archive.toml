@@ -1,0 +1,163 @@
+# Findutils, diffutils, grep, sed, awk, jaq/jq, and archive (tar/gzip/zip) conformance cases.
+
+[[case]]
+id = "find.type_name_maxdepth"
+util = "find"
+description = "find supports -type, -name, and -maxdepth"
+setup_files = [
+  { path = "/workspace/f/top.log", content = "top\n" },
+  { path = "/workspace/f/sub/mid.log", content = "mid\n" },
+  { path = "/workspace/f/sub/deep/bot.log", content = "bot\n" },
+  { path = "/workspace/f/sub/skip.txt", content = "no\n" },
+]
+script = '''
+echo "MAX2=$(find /workspace/f -maxdepth 2 -type f -name '*.log' | sort | tr '\n' ',')"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "MAX2=/workspace/f/sub/mid.log,/workspace/f/top.log,",
+]
+
+[[case]]
+id = "find.print0_and_xargs_0"
+util = "find"
+description = "find -print0 pairs with xargs -0 to handle NUL-delimited file paths"
+setup_files = [
+  { path = "/workspace/f/top.log", content = "top\n" },
+  { path = "/workspace/f/sub/mid.log", content = "mid\n" },
+  { path = "/workspace/f/sub/deep/bot.log", content = "bot\n" },
+]
+script = '''
+echo "ALL_LOGS=$(find /workspace/f -type f -name '*.log' -print0 | xargs -0 cat | sort | tr '\n' ',')"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "ALL_LOGS=bot,mid,top,",
+]
+
+[[case]]
+id = "diff_cmp.unified_diff_and_byte_cmp"
+util = "diff"
+description = "diff -u emits unified hunks with exit 1 on difference, 0 on identical; cmp compares bytes"
+setup_files = [
+  { path = "/workspace/left.txt", content = "line1\nold\nline3\n" },
+  { path = "/workspace/right.txt", content = "line1\nnew\nline3\n" },
+  { path = "/workspace/same.txt", content = "line1\nold\nline3\n" },
+]
+script = '''
+set +e
+diff -u /workspace/left.txt /workspace/right.txt
+echo "DIFF_RC=$?"
+diff -q /workspace/left.txt /workspace/same.txt
+echo "SAME_RC=$?"
+cmp -s /workspace/left.txt /workspace/same.txt
+echo "CMP_SAME=$?"
+cmp -s /workspace/left.txt /workspace/right.txt
+echo "CMP_DIFF=$?"
+'''
+expected_exit = 0
+expected_stdout_contains = [
+  "-old",
+  "+new",
+  "DIFF_RC=1",
+  "SAME_RC=0",
+  "CMP_SAME=0",
+  "CMP_DIFF=1",
+]
+
+[[case]]
+id = "grep.flags_regex_count_invert_and_recursive"
+util = "grep"
+description = "grep supports -i, -v, -n, -c, -E, -w, -r, and proper exit codes (0/1)"
+setup_files = [
+  { path = "/workspace/g/a.txt", content = "Alpha\nbeta\nALPHA two\ngamma\n" },
+  { path = "/workspace/g/sub/b.txt", content = "alpha_sub\n" },
+]
+script = '''
+echo "IC=$(grep -ic 'alpha' /workspace/g/a.txt)"
+echo "VN=$(grep -vn -E '^(Alpha|ALPHA)' /workspace/g/a.txt | tr '\n' ',')"
+echo "REC=$(grep -rli 'alpha' /workspace/g | sort | tr '\n' ',')"
+set +e
+grep -q 'nonexistent' /workspace/g/a.txt
+echo "NOMATCH_RC=$?"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "IC=2",
+  "VN=2:beta,4:gamma,",
+  "REC=/workspace/g/a.txt,/workspace/g/sub/b.txt,",
+  "NOMATCH_RC=1",
+]
+
+[[case]]
+id = "sed.substitute_address_delete_and_inplace"
+util = "sed"
+description = "sed supports s///g, -n /p, line addresses, d, and -i in-place editing"
+setup_files = [{ path = "/workspace/s.txt", content = "one foo\ntwo bar\nthree foo\n" }]
+script = '''
+echo "SUB=$(sed -n 's/foo/baz/gp' /workspace/s.txt | tr '\n' ',')"
+echo "DEL=$(sed '2d' /workspace/s.txt | tr '\n' ',')"
+sed -i 's/bar/qux/' /workspace/s.txt
+echo "INPLACE=$(sed -n '2p' /workspace/s.txt)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "SUB=one baz,three baz,",
+  "DEL=one foo,three foo,",
+  "INPLACE=two qux",
+]
+
+[[case]]
+id = "awk.field_splitting_patterns_and_aggregations"
+util = "awk"
+description = "awk handles -F, BEGIN/END, NR, NF, regex patterns, and associative arrays"
+setup_files = [{ path = "/workspace/data.csv", content = "eng,100\nsales,50\neng,25\n" }]
+script = '''
+awk -F, '{tot[$1]+=$2; n+=1} END {print "N=" n ",ENG=" tot["eng"] ",SALES=" tot["sales"]}' /workspace/data.csv
+'''
+expected_exit = 0
+expected_stdout_lines = ["N=3,ENG=125,SALES=50"]
+
+[[case]]
+id = "jaq.json_filtering_map_and_select"
+util = "jq"
+description = "jq / jaq evaluates queries, map, select, and raw output -r"
+script = '''
+printf '{"items":[{"k":"a","v":1},{"k":"b","v":5},{"k":"c","v":3}]}\n' | jq -r '.items | map(select(.v >= 3) | .k) | join(",")'
+'''
+expected_exit = 0
+expected_stdout_lines = ["b,c"]
+
+[[case]]
+id = "archive.tar_gzip_zcat_zip_unzip"
+util = "archive"
+description = "tar -czf/-tzf/-xzf, gzip/zcat/gunzip, and zip/unzip roundtrip trees faithfully"
+setup_files = [
+  { path = "/workspace/pkg/hello.txt", content = "hello-archive\n" },
+  { path = "/workspace/pkg/sub/nested.txt", content = "nested-archive\n" },
+  { path = "/workspace/single.txt", content = "compress-me\n" },
+]
+script = '''
+mkdir -p /workspace/out_tar /workspace/out_zip
+tar -czf /workspace/pkg.tar.gz -C /workspace pkg
+echo "TAR_LIST=$(tar -tzf /workspace/pkg.tar.gz | grep -E 'hello\.txt|nested\.txt' | sort | tr '\n' ',')"
+tar -xzf /workspace/pkg.tar.gz -C /workspace/out_tar
+echo "TAR_CAT=$(cat /workspace/out_tar/pkg/sub/nested.txt)"
+
+gzip /workspace/single.txt
+echo "ZCAT=$(zcat /workspace/single.txt.gz)"
+gunzip /workspace/single.txt.gz
+echo "GUNZIP=$(cat /workspace/single.txt)"
+
+zip -r /workspace/pkg.zip /workspace/pkg >/dev/null
+unzip -q /workspace/pkg.zip -d /workspace/out_zip
+echo "ZIP_CAT=$(find /workspace/out_zip -name 'nested.txt' | xargs cat)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "TAR_LIST=pkg/hello.txt,pkg/sub/nested.txt,",
+  "TAR_CAT=nested-archive",
+  "ZCAT=compress-me",
+  "GUNZIP=compress-me",
+  "ZIP_CAT=nested-archive",
+]

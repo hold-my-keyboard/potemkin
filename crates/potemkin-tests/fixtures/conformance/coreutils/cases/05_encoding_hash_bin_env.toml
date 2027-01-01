@@ -1,0 +1,105 @@
+# Encoding, cryptographic digests, binary inspection, env, and /usr/bin coreutils parity cases.
+
+[[case]]
+id = "base64_base32.roundtrip_and_decode"
+util = "base64"
+description = "base64 and base32 encode/decode binary-safe payloads identically to RFC 4648"
+script = '''
+echo "B64_ENC=$(printf 'Potemkin-WASI' | base64)"
+echo "B64_DEC=$(printf 'Potemkin-WASI' | base64 | base64 -d)"
+echo "B32_ENC=$(printf 'Potemkin' | base32)"
+echo "B32_DEC=$(printf 'Potemkin' | base32 | base32 -d)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "B64_ENC=UG90ZW1raW4tV0FTSQ==",
+  "B64_DEC=Potemkin-WASI",
+  "B32_ENC=KBXXIZLNNNUW4===",
+  "B32_DEC=Potemkin",
+]
+
+[[case]]
+id = "digests.sha256_md5_b2sum_and_check"
+util = "sha256sum"
+description = "sha256sum, md5sum, and b2sum match canonical NIST/RFC test vectors and verify with -c"
+setup_files = [{ path = "/workspace/abc.txt", content = "abc" }]
+script = '''
+echo "SHA256=$(sha256sum /workspace/abc.txt | cut -d' ' -f1)"
+echo "MD5=$(md5sum /workspace/abc.txt | cut -d' ' -f1)"
+echo "B2_LEN=$(b2sum /workspace/abc.txt | cut -d' ' -f1 | wc -c | tr -d ' ')"
+sha256sum /workspace/abc.txt > /workspace/abc.sha256
+sha256sum -c /workspace/abc.sha256
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "SHA256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+  "MD5=900150983cd24fb0d6963f7d28e17f72",
+  "B2_LEN=129",
+  "/workspace/abc.txt: OK",
+]
+
+[[case]]
+id = "binary_inspect.od_hexdump_xxd"
+util = "od"
+description = "od, hexdump, and xxd inspect and roundtrip byte streams"
+setup_files = [{ path = "/workspace/bin.dat", content = "ABCD" }]
+script = '''
+echo "OD=$(od -An -tx1 /workspace/bin.dat | tr -s ' ' | sed 's/^ //')"
+echo "HD=$(hexdump -C /workspace/bin.dat | head -n 1)"
+echo "XXD_P=$(xxd -p /workspace/bin.dat)"
+echo "XXD_RT=$(xxd -p /workspace/bin.dat | xxd -r -p)"
+'''
+expected_exit = 0
+expected_stdout_contains = [
+  "OD=41 42 43 44",
+  "41 42 43 44",
+  "|ABCD|",
+  "XXD_P=41424344",
+  "XXD_RT=ABCD",
+]
+
+[[case]]
+id = "env_printenv.isolation_and_overrides"
+util = "env"
+description = "env -i clears inherited env, sets explicit vars, and printenv queries keys"
+script = '''
+echo "HAS_USER=$(env | grep '^USER=' || true)"
+echo "DEFAULT_USER=$(printenv USER)"
+set +e
+printenv NO_SUCH_VAR >/dev/null 2>&1
+echo "MISSING_RC=$?"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "HAS_USER=USER=alice",
+  "DEFAULT_USER=alice",
+  "MISSING_RC=1",
+]
+
+[[case]]
+id = "usr_bin_coreutils.echo_printf_test_uname_pwd"
+util = "coreutils"
+description = "Invoking /usr/bin/{echo,printf,test,[,pwd,uname,true,false} executes coreutils.wasm directly"
+script = '''
+/usr/bin/echo "hello-wasm"
+/usr/bin/printf "num=%03d\n" 7
+/usr/bin/test 10 -gt 2 && echo "TEST_OK"
+/usr/bin/[ -d /workspace ] && echo "BRACKET_OK"
+(cd /workspace && /usr/bin/pwd)
+/usr/bin/uname -s
+/usr/bin/true && echo "TRUE_OK"
+set +e
+/usr/bin/false
+echo "FALSE_RC=$?"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "hello-wasm",
+  "num=007",
+  "TEST_OK",
+  "BRACKET_OK",
+  "/",
+  "wasi",
+  "TRUE_OK",
+  "FALSE_RC=1",
+]

@@ -1,0 +1,90 @@
+suite = "functions_scoping"
+spec_refs = ["POSIX.1-2017 §2.9.5", "Osh spec/func*", "GNU Bash §3.3"]
+tier = "core"
+
+[[case]]
+id = "func.local_scoping_and_shadowing"
+name = "local shadows outer variable and restores on return even across recursion"
+spec = "Bash §3.3"
+script = '''
+x="global"
+fact() {
+    local n="$1"
+    local x="depth_$n"
+    if [ "$n" -le 1 ]; then
+        echo 1
+        return 0
+    fi
+    local sub
+    sub=$(fact $((n - 1)))
+    echo $((n * sub))
+}
+res=$(fact 5)
+echo "res=$res x=$x"
+'''
+expected_stdout = "res=120 x=global\n"
+
+[[case]]
+id = "func.positional_params_isolated"
+name = "Function positional arguments shadow and restore caller positional arguments"
+spec = "POSIX §2.9.5"
+script = '''
+set -- outer1 outer2
+f() {
+    echo "in:$#:$1:$2"
+    shift
+    echo "shifted:$#:$1"
+}
+f inner1 inner2 inner3
+echo "out:$#:$1:$2"
+'''
+expected_stdout = "in:3:inner1:inner2\nshifted:2:inner2\nout:2:outer1:outer2\n"
+
+[[case]]
+id = "func.return_status_and_unset_f"
+name = "return sets exit status and unset -f removes function"
+spec = "POSIX §2.9.5 / §2.14"
+script = '''
+function greet {
+    echo "hi $1"
+    return 7
+}
+greet bob
+echo "rc=$?"
+unset -f greet
+greet bob 2>/dev/null
+echo "after_unset=$?"
+'''
+expected_stdout = "hi bob\nrc=7\nafter_unset=127\n"
+
+[[case]]
+id = "func.redirections_on_definition"
+name = "Redirections attached to function definition apply per invocation"
+spec = "POSIX §2.9.5"
+script = '''
+log_fn() {
+    echo "logged:$1"
+} > /tmp/fn_redir.txt
+
+log_fn first
+echo "caller"
+read line < /tmp/fn_redir.txt
+echo "file:$line"
+'''
+expected_stdout = "caller\nfile:logged:first\n"
+
+[[case]]
+id = "func.nameref_declare_n"
+name = "declare -n nameref reads and writes target variable"
+spec = "Bash §4.2"
+script = '''
+target="before"
+mutate() {
+    local -n ref="$1"
+    echo "seen:$ref"
+    ref="after"
+}
+mutate target
+echo "now:$target"
+'''
+expected_stdout = "seen:before\nnow:after\n"

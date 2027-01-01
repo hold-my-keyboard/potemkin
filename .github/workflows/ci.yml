@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-wasip1, wasm32-wasip2
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (--all-targets --all-features -D warnings)
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+
+      - name: Run adversarial security suite
+        run: cargo test -p potemkin-tests --test security_suite --locked
+
+      - name: Run cross-platform golden parity suite
+        run: cargo test -p potemkin-tests --test parity_golden --locked
+
+      - name: Run conformance suites
+        run: cargo test -p potemkin-tests --test conformance_shell --test conformance_coreutils --test conformance_cpython --locked
+
+      - name: Run full pack-backed conformance suites (when packs cached)
+        shell: bash
+        env:
+          POTEMKIN_CONFORMANCE: "1"
+        run: |
+          if [ -f "packs/cache/dist/coreutils/manifest.json" ] && [ -f "packs/cache/dist/text/manifest.json" ]; then
+            cargo test -p potemkin-tests --test conformance_shell --locked -- --include-ignored
+          else
+            echo "SKIPPED pack-backed shell conformance: packs/cache/dist not present"
+          fi
+          if [ -f "packs/cache/dist/python/manifest.json" ] && [ -f "packs/cache/dist/python/lib_test.tar" ]; then
+            cargo test -p potemkin-tests --test conformance_cpython --locked -- --include-ignored
+          else
+            echo "SKIPPED full CPython Lib/test conformance: packs/cache/dist/python not present"
+          fi
+
+      - name: Build documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
+
+      - name: Install and run cargo-audit
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+
+      - name: Run panic-ban & crate isolation gate
+        if: matrix.os != 'windows-latest'
+        run: bash scripts/gate.sh

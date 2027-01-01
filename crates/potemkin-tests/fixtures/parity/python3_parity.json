@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "exit_code": 0,
+  "stdout": "{\"cwd\": \"/workspace\", \"matched\": \"beta\", \"platform\": \"wasi\", \"sha256\": \"da1d98fa35aa74ad6a0282c55317f96b83c3bcd2667598e19382207d42ac0358\"}\n{\"cwd\": \"/workspace\", \"matched\": \"beta\", \"platform\": \"wasi\", \"sha256\": \"da1d98fa35aa74ad6a0282c55317f96b83c3bcd2667598e19382207d42ac0358\"}\n",
+  "stderr": "",
+  "workspace_tree": [
+    {
+      "path": "/py_report.json",
+      "kind": "File",
+      "size": 139,
+      "text": "{\"cwd\": \"/workspace\", \"matched\": \"beta\", \"platform\": \"wasi\", \"sha256\": \"da1d98fa35aa74ad6a0282c55317f96b83c3bcd2667598e19382207d42ac0358\"}\n"
+    },
+    {
+      "path": "/seed.txt",
+      "kind": "File",
+      "size": 13,
+      "text": "after-python\n"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+[package]
+name = "potemkin-packs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "SHA-256 verified Wasm tool pack loader and VFS overlay mounter for Potemkin"
+
+[dependencies]
+hex.workspace = true
+potemkin-runtime = { version = "0.1.0", path = "../potemkin-runtime" }
+potemkin-vfs = { version = "0.1.0", path = "../potemkin-vfs" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+potemkin-net = { path = "../potemkin-net" }
+potemkin-vault = { path = "../potemkin-vault" }
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

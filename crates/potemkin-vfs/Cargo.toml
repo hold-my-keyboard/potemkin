@@ -1,0 +1,16 @@
+[package]
+name = "potemkin-vfs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Virtual POSIX filesystem with in-memory root, capability-confined host mounts, and synthetic /proc, /sys, /dev for Potemkin"
+
+[dependencies]
+cap-std.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

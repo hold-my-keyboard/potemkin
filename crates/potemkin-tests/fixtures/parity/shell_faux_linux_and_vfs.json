@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "exit_code": 0,
+  "stdout": "Linux potemkin 6.8.0-potemkin #1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux\nuid=1000(parity) gid=1000(parity) groups=1000(parity),27(sudo)\nuid=0(root) gid=0(root) groups=0(root)\nUser parity may run the following commands on potemkin:\n    (ALL : ALL) NOPASSWD: ALL\nFilesystem     1K-blocks      Used Available Use% Mounted on\npotemkin-rootfs    262144         4    262140   0% /\ndevtmpfs               0         0         0   0% /dev\nhostfs           4194304   4194304         0 100% /mnt/ro\nhostfs           4194304   2097152   2097152  50% /mnt/rw\nproc                   0         0         0   0% /proc\nsysfs                  0         0         0   0% /sys\ntmpfs              65536         0     65536   0% /tmp\nhostfs              1024         4      1020   0% /workspace\nNAME MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS\nvda  254:0    0 256.0Mi  0 disk /\nvdb  254:1    0 4.0Gi  1 disk /mnt/ro\nvdc  254:2    0 4.0Gi  0 disk /mnt/rw\nvdd  254:3    0 64.0Mi  0 disk /tmp\nvde  254:4    0 1.0Mi  0 disk /workspace\nOS:NAME=\"Potemkin Linux\"\nOS:VERSION=\"0.1\"\nOS:ID=potemkin\nOS:ID_LIKE=debian\nOS:PRETTY_NAME=\"Potemkin Faux Linux 0.1\"\nOS:VERSION_ID=\"0.1\"\nRO:readonly-host-seed\nRW:rw-written\nARITH=42\nP2:P1:HELLO\nP2:P1:WORLD\nP1:MUTATED\n",
+  "stderr": "",
+  "workspace_tree": [
+    {
+      "path": "/seed.txt",
+      "kind": "File",
+      "size": 13,
+      "text": "updated-seed\n"
+    },
+    {
+      "path": "/shell_added.txt",
+      "kind": "File",
+      "size": 17,
+      "text": "created-by-shell\n"
+    },
+    {
+      "path": "/wasm_added.txt",
+      "kind": "File",
+      "size": 13,
+      "text": "wasm-created\n"
+    }
+  ]
+}

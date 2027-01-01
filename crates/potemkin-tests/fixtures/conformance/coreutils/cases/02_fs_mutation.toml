@@ -1,0 +1,176 @@
+# Filesystem mutation conformance cases: cp, mv, rm, ln, mkdir, rmdir.
+
+[[case]]
+id = "cp.recursive_preserve_and_overwrite"
+util = "cp"
+description = "cp -r copies tree, cp -p preserves mtime, cp overwrites existing destination"
+setup_files = [
+  { path = "/workspace/src/a.txt", content = "alpha", mode = 0o640 },
+  { path = "/workspace/src/sub/b.txt", content = "beta" },
+  { path = "/workspace/existing.txt", content = "old-content" },
+]
+script = '''
+cp -r /workspace/src /workspace/dst
+cp -p /workspace/src/a.txt /workspace/preserved.txt
+cp /workspace/src/a.txt /workspace/existing.txt
+echo "A=$(cat /workspace/dst/a.txt)"
+echo "B=$(cat /workspace/dst/sub/b.txt)"
+echo "OVER=$(cat /workspace/existing.txt)"
+echo "MTIME_SRC=$(stat -c '%Y' /workspace/src/a.txt)"
+echo "MTIME_DST=$(stat -c '%Y' /workspace/preserved.txt)"
+'''
+expected_exit = 0
+expected_stdout_contains = [
+  "A=alpha",
+  "B=beta",
+  "OVER=alpha",
+]
+
+[[case]]
+id = "cp.symlink_no_deref_vs_deref"
+util = "cp"
+description = "cp -P / -a preserves symlink while cp -L dereferences symlink target"
+setup_files = [{ path = "/workspace/orig.txt", content = "target-bytes" }]
+setup_symlinks = [{ target = "orig.txt", link = "/workspace/sym.txt" }]
+script = '''
+cp -P /workspace/sym.txt /workspace/copy_link.txt
+cp -a /workspace/sym.txt /workspace/copy_archive.txt
+cp -L /workspace/sym.txt /workspace/copy_deref.txt
+echo "P=$(stat -c '%F' /workspace/copy_link.txt):$(readlink /workspace/copy_link.txt)"
+echo "A=$(stat -c '%F' /workspace/copy_archive.txt):$(readlink /workspace/copy_archive.txt)"
+echo "L=$(stat -c '%F' /workspace/copy_deref.txt):$(cat /workspace/copy_deref.txt)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "P=symbolic link:orig.txt",
+  "A=symbolic link:orig.txt",
+  "L=regular file:target-bytes",
+]
+
+[[case]]
+id = "mv.rename_file_dir_and_overwrite"
+util = "mv"
+description = "mv renames files, renames directories, and overwrites existing destination file"
+setup_files = [
+  { path = "/workspace/f1.txt", content = "first" },
+  { path = "/workspace/f2.txt", content = "second" },
+  { path = "/workspace/dir1/inner.txt", content = "inside" },
+]
+script = '''
+mv /workspace/f1.txt /workspace/f2.txt
+mv /workspace/dir1 /workspace/dir2
+echo "F2=$(cat /workspace/f2.txt)"
+echo "INNER=$(cat /workspace/dir2/inner.txt)"
+set +e
+stat /workspace/f1.txt >/dev/null 2>&1
+echo "F1_GONE=$?"
+stat /workspace/dir1 >/dev/null 2>&1
+echo "D1_GONE=$?"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "F2=first",
+  "INNER=inside",
+  "F1_GONE=1",
+  "D1_GONE=1",
+]
+
+[[case]]
+id = "mv.cross_mount_exdev_fallback"
+util = "mv"
+description = "mv across mount boundaries (/workspace memfs <-> /tmp tmpfs) handles EXDEV via copy+unlink"
+setup_files = [{ path = "/workspace/cross.txt", content = "cross-mount-payload" }]
+script = '''
+mv /workspace/cross.txt /tmp/cross_moved.txt
+echo "IN_TMP=$(cat /tmp/cross_moved.txt)"
+set +e
+stat /workspace/cross.txt >/dev/null 2>&1
+echo "SRC_GONE=$?"
+mv /tmp/cross_moved.txt /workspace/cross_back.txt
+echo "BACK=$(cat /workspace/cross_back.txt)"
+stat /tmp/cross_moved.txt >/dev/null 2>&1
+echo "TMP_GONE=$?"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "IN_TMP=cross-mount-payload",
+  "SRC_GONE=1",
+  "BACK=cross-mount-payload",
+  "TMP_GONE=1",
+]
+
+[[case]]
+id = "rm.recursive_force_nonempty_and_symlink"
+util = "rm"
+description = "rm fails on directory without -r, succeeds with -rf, and unlinks symlink without deleting target"
+setup_files = [
+  { path = "/workspace/keep.txt", content = "must-survive" },
+  { path = "/workspace/dir/child.txt", content = "bye" },
+]
+setup_symlinks = [{ target = "/workspace/keep.txt", link = "/workspace/sym_keep" }]
+script = '''
+rm /workspace/sym_keep
+echo "KEEP=$(cat /workspace/keep.txt)"
+set +e
+rm /workspace/dir >/dev/null 2>&1
+echo "RM_DIR_RC=$?"
+rm /workspace/does_not_exist >/dev/null 2>&1
+echo "RM_MISSING_RC=$?"
+set -e
+rm -f /workspace/does_not_exist
+rm -r /workspace/dir
+set +e
+stat /workspace/dir >/dev/null 2>&1
+echo "DIR_GONE=$?"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "KEEP=must-survive",
+  "RM_DIR_RC=1",
+  "RM_MISSING_RC=1",
+  "DIR_GONE=1",
+]
+
+[[case]]
+id = "ln.hardlink_nlink_and_symlink"
+util = "ln"
+description = "ln increments inode nlink and shares data; rm of one link leaves target intact; ln -s creates symlink"
+setup_files = [{ path = "/workspace/orig.txt", content = "shared-inode" }]
+script = '''
+ln /workspace/orig.txt /workspace/hard.txt
+echo "SAME_INO=$([ "$(stat -c '%i' /workspace/orig.txt)" = "$(stat -c '%i' /workspace/hard.txt)" ] && echo yes || echo no)"
+rm /workspace/orig.txt
+echo "DATA=$(cat /workspace/hard.txt)"
+ln -s /workspace/hard.txt /workspace/soft.txt
+echo "SOFT=$(readlink /workspace/soft.txt)"
+'''
+expected_exit = 0
+expected_stdout_lines = [
+  "SAME_INO=yes",
+  "DATA=shared-inode",
+  "SOFT=/workspace/hard.txt",
+]
+
+[[case]]
+id = "mkdir_rmdir.parents_and_enotempty"
+util = "mkdir"
+description = "mkdir -p creates nested parents idempotently; rmdir rejects non-empty directory (ENOTEMPTY) and removes empty one"
+setup_files = [{ path = "/workspace/nonempty/file.txt", content = "x" }]
+script = '''
+mkdir -p /workspace/a/b/c
+mkdir -p /workspace/a/b/c
+set +e
+rmdir /workspace/nonempty >/dev/null 2>/workspace/rmdir.err
+echo "NONEMPTY_RC=$?"
+set -e
+rm /workspace/nonempty/file.txt
+rmdir /workspace/nonempty
+rmdir /workspace/a/b/c
+'''
+expected_exit = 0
+expected_stdout_lines = ["NONEMPTY_RC=1"]
+expected_files = [
+  { path = "/workspace/a/b", exists = true },
+  { path = "/workspace/a/b/c", exists = false },
+  { path = "/workspace/nonempty", exists = false },
+]

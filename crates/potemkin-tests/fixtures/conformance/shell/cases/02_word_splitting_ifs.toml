@@ -1,0 +1,118 @@
+suite = "word_splitting_ifs"
+spec_refs = ["POSIX.1-2017 §2.6.5", "Osh spec/word-split", "GNU Bash §3.5.7"]
+tier = "core"
+
+[[case]]
+id = "ifs.default_whitespace_collapsing"
+name = "Default IFS collapses runs of spaces, tabs, and newlines and trims ends"
+spec = "POSIX §2.6.5"
+script = '''
+show() {
+    printf '%d:' "$#"
+    for a in "$@"; do printf '[%s]' "$a"; done
+    printf '\n'
+}
+v=$'  one\t\ttwo\n\n  three  '
+show $v
+'''
+expected_stdout = "3:[one][two][three]\n"
+
+[[case]]
+id = "ifs.custom_non_whitespace_delimiter"
+name = "Custom non-whitespace IFS preserves empty fields between consecutive delimiters"
+spec = "POSIX §2.6.5"
+script = '''
+show() {
+    printf '%d:' "$#"
+    for a in "$@"; do printf '[%s]' "$a"; done
+    printf '\n'
+}
+IFS=':'
+v='a:b::c:'
+show $v
+'''
+expected_stdout = "4:[a][b][][c]\n"
+
+[[case]]
+id = "ifs.mixed_ws_and_non_ws"
+name = "IFS whitespace adjacent to non-whitespace IFS delimiter acts as single separator"
+spec = "POSIX §2.6.5"
+script = '''
+show() {
+    printf '%d:' "$#"
+    for a in "$@"; do printf '[%s]' "$a"; done
+    printf '\n'
+}
+IFS=', '
+v='a , b ,, c'
+show $v
+'''
+expected_stdout = "4:[a][b][][c]\n"
+
+[[case]]
+id = "ifs.empty_disables_splitting"
+name = "Empty IFS='' disables field splitting on unquoted expansions"
+spec = "POSIX §2.6.5"
+script = '''
+show() {
+    printf '%d:' "$#"
+    for a in "$@"; do printf '[%s]' "$a"; done
+    printf '\n'
+}
+IFS=''
+v='a b  c'
+show $v
+'''
+expected_stdout = "1:[a b  c]\n"
+
+[[case]]
+id = "ifs.unset_uses_default_whitespace"
+name = "Unsetting IFS reverts splitting to default space/tab/newline behavior"
+spec = "POSIX §2.6.5"
+script = '''
+show() {
+    printf '%d:' "$#"
+    for a in "$@"; do printf '[%s]' "$a"; done
+    printf '\n'
+}
+IFS=':'
+unset IFS
+v='a:b c  d'
+show $v
+'''
+expected_stdout = "3:[a:b][c][d]\n"
+
+[[case]]
+id = "ifs.quoted_at_vs_star"
+name = "\"$@\" preserves arg boundaries while \"$*\" joins with first char of IFS"
+spec = "POSIX §2.5.2"
+script = '''
+count() { echo "$#"; }
+set -- "a b" "c:d" ""
+IFS=':'
+echo "at:$(count "$@"):star:$(count "$*"):val:$*"
+'''
+expected_stdout = "at:3:star:1:val:a b:c:d:\n"
+
+[[case]]
+id = "ifs.quoted_at_zero_args"
+name = "\"$@\" with zero positional parameters produces zero fields"
+spec = "POSIX §2.5.2 / Oil spec/word-split"
+script = '''
+count() { echo "$#"; }
+set --
+echo "at=$(count "$@") star=$(count "$*")"
+'''
+expected_stdout = "at=0 star=1\n"
+
+[[case]]
+id = "ifs.unquoted_literals_not_split"
+name = "Unquoted literal characters (not from expansion) are not split by IFS"
+spec = "POSIX §2.6.5"
+script = '''
+show() { echo "$#:$1:$2"; }
+IFS=':'
+v="x:y"
+show a:b $v
+'''
+expected_stdout = "3:a:b:x\n"

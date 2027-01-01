@@ -1,0 +1,87 @@
+suite = "pipelines_lists"
+spec_refs = ["POSIX.1-2017 §2.9.2", "POSIX.1-2017 §2.9.3", "Osh spec/pipeline", "GNU Bash §3.2.2"]
+tier = "core"
+
+[[case]]
+id = "pipeline.basic_pipe_and_bang"
+name = "Pipeline negation `!` inverts exit status"
+spec = "POSIX §2.9.2"
+script = '''
+! true; echo "not_true=$?"
+! false; echo "not_false=$?"
+! (exit 3); echo "not_3=$?"
+'''
+expected_stdout = "not_true=1\nnot_false=0\nnot_3=0\n"
+
+[[case]]
+id = "pipeline.pipefail_and_pipestatus"
+name = "set -o pipefail and PIPESTATUS capture every stage status"
+spec = "Bash §3.2.2 / Oil spec/pipeline"
+script = '''
+(exit 3) | (exit 0) | (exit 2)
+echo "default=$? ps=${PIPESTATUS[0]}:${PIPESTATUS[1]}:${PIPESTATUS[2]}"
+set -o pipefail
+(exit 3) | (exit 0) | (exit 0)
+echo "pipefail_3=$? ps=${PIPESTATUS[0]}:${PIPESTATUS[1]}:${PIPESTATUS[2]}"
+! (exit 3) | true
+echo "bang_pipefail=$?"
+'''
+expected_stdout = "default=2 ps=3:0:2\npipefail_3=3 ps=3:0:0\nbang_pipefail=0\n"
+
+[[case]]
+id = "pipeline.subshell_isolation_vs_brace_group"
+name = "Subshell (...) isolates vars and cwd; brace group { ...; } mutates caller state"
+spec = "POSIX §2.9.4.1"
+script = '''
+x=orig
+( x=sub; cd /tmp; echo "in_sub:$x:$PWD" )
+echo "after_sub:$x:$PWD"
+{ x=brace; echo "in_brace:$x"; }
+echo "after_brace:$x"
+'''
+expected_stdout = "in_sub:sub:/tmp\nafter_sub:orig:/workspace\nin_brace:brace\nafter_brace:brace\n"
+
+[[case]]
+id = "pipeline.and_or_short_circuit"
+name = "&& and || lists short-circuit left-to-right"
+spec = "POSIX §2.9.3"
+script = '''
+true && echo "t1" || echo "t2"
+false && echo "f1" || echo "f2"
+false || true && echo "chain_ok"
+'''
+expected_stdout = "t1\nf2\nchain_ok\n"
+
+[[case]]
+id = "pipeline.errexit_suppression_contexts"
+name = "set -e aborts on simple failure but not in if/while/&&/||/! conditions"
+spec = "POSIX §2.8.1 / Osh spec/errexit"
+script = '''
+(
+    set -e
+    if false; then echo "bad"; else echo "if_ok"; fi
+    false || echo "or_ok"
+    ! false && echo "bang_ok"
+    false
+    echo "never_reached"
+)
+echo "sub_rc=$?"
+'''
+expected_stdout = "if_ok\nor_ok\nbang_ok\nsub_rc=1\n"
+
+[[case]]
+id = "pipeline.background_async_and_wait"
+name = "Background & jobs run asynchronously and wait collects exit status"
+spec = "POSIX §2.9.3.1"
+script = '''
+(echo "job1" > /tmp/p6_j1.txt; exit 5) &
+p1=$!
+(echo "job2" > /tmp/p6_j2.txt; exit 0) &
+p2=$!
+wait "$p1"; r1=$?
+wait "$p2"; r2=$?
+read a < /tmp/p6_j1.txt
+read b < /tmp/p6_j2.txt
+echo "$r1:$r2:$a:$b"
+'''
+expected_stdout = "5:0:job1:job2\n"

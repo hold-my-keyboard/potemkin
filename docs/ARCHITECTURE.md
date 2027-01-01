@@ -21,7 +21,7 @@ Every application embedding an AI agent (e.g., **Faber Studio** via **fluers**) 
 │ Host Application (Faber Studio / fluers / potemkin-tui)                   │
 │                                                                           │
 │  Potemkin Session (potemkin + potemkin-harness)                           │
-│   ├── Mount Policy ──────► potemkin-vfs (VirtualRoot, CoW, /proc /sys)    │
+│   ├── Mount Policy ──────► potemkin-vfs (VirtualRoot, /proc /sys /dev)   │
 │   ├── Net Policy ────────► potemkin-net (default-deny, SSRF, caps, audit) │
 │   ├── Env & Secrets ─────► potemkin-vault (global/sandbox KV, AEAD lock)  │
 │   ├── Tool Packs ────────► potemkin-packs (uutils, python3.wasm, audio)   │
@@ -89,7 +89,7 @@ pub trait VfsMount: Send + Sync {
 ```
 
 #### Standard Faux Linux Root Layout & Arbitrary Host Mounts
-Every Potemkin instance boots with a complete, normal-looking default Linux userland, default user, and home directory—while allowing the embedder to mount host directories at **any** virtual path (e.g. `/data`, `/workspace`, `/home/<user>/project`, `/mnt/samples`) as `ReadOnly`, `ReadWrite`, or `CopyOnWriteMount`.
+Every Potemkin instance boots with a complete, normal-looking default Linux userland, default user, and home directory—while allowing the embedder to mount host directories at **any** virtual path (e.g. `/data`, `/workspace`, `/home/<user>/project`, `/mnt/samples`) as `ReadOnly` or `ReadWrite`.
 
 | Virtual Path | Default Backing | Purpose |
 | :--- | :--- | :--- |
@@ -102,7 +102,7 @@ Every Potemkin instance boots with a complete, normal-looking default Linux user
 | `/dev` | **Dynamic `DevFsMount`** | `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/random`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/*`, `/dev/tty`, virtual block device stubs matching mounted drives |
 | `/tmp`, `/var/tmp` | Bounded `MemoryMount` (size & inode quota) | Ephemeral scratch space |
 | `/home/<user>` | Bounded `MemoryMount` (default `/home/user` or custom) | Normal Linux home (`.bashrc`, `.profile`, `.local`, `.config`, `.cache`) |
-| *Custom host mounts* | `ReadOnly`, `ReadWrite`, or `CopyOnWriteMount` | Mounted anywhere the host chooses (`/data`, `/workspace`, `/home/<user>/project`, etc.) |
+| *Custom host mounts* | `ReadOnly` or `ReadWrite` | Mounted anywhere the host chooses (`/data`, `/workspace`, `/home/<user>/project`, etc.) |
 
 #### Coherent Synthetic Linux Probes ("Fake Normal Shit" Consistently)
 Coreutils, Python libraries, and shell scripts routinely inspect drives, memory, CPUs, devices, and privileges. Potemkin exposes a **single consistent synthetic hardware/OS model** across `/proc`, `/sys`, `/dev`, and CLI tools—never leaking real host drives, host RAM, host usernames, or host interfaces:
@@ -111,11 +111,10 @@ Coreutils, Python libraries, and shell scripts routinely inspect drives, memory,
 - **Processes (`ps`, `uptime`, `/proc/<pid>/*`, `/proc/self/*`):** Reflects Potemkin's live virtual process table.
 - **Passwordless virtual `sudo` / `su` / `id`:** Inside the sandbox, nothing is dangerous to the host—so `sudo` is wide open by default (`NOPASSWD: ALL` in `/etc/sudoers`), elevating the command to virtual `uid=0`/`gid=0` seamlessly so scripts calling `sudo ...` never stall on prompts or EACCES inside the faux root. **Hard host boundaries still hold unconditionally:** virtual `uid=0` can never write to a `ReadOnly` host mount (`EROFS`), bypass `potemkin-net` policy, escape mount boundaries, or override `ExecLimits`.
 
-#### Copy-on-Write (`CopyOnWriteMount`) Workflow for Faber Studio
-1. Host mounts a live project directory under `/workspace` wrapped in `CopyOnWriteMount`.
-2. AI runs bash/Python freely; all creates, edits, renames, and deletes land in the upper in-memory/temp layer (deletes recorded as whiteouts). Live host files remain untouched.
-3. Host calls `cow.diff()` to inspect added/modified/deleted files (surfaced in Faber UI or `potemkin-tui`).
-4. Host calls `cow.commit()` (atomic apply to base mount) or `cow.rollback()` (instant clean discard).
+#### Scoped Host Mounts & Snapshot Workflow for Faber Studio
+1. Host mounts reference assets as `ReadOnly` (e.g., `/samples`) and active project workspaces as `ReadWrite` (e.g., `/workspace`), or keeps work purely in `MemoryMount`.
+2. AI runs bash/Python freely within capability-confined mounts; escaping symlinks, path traversals, and writes to `ReadOnly` mounts are blocked unconditionally (`EROFS` / `EACCES`).
+3. Host can snapshot and restore sandbox-internal `MemoryMount` state (`session.snapshot()` / `session.restore(&bytes)`).
 
 ---
 
@@ -158,7 +157,7 @@ Potemkin protects **both directions** of the boundary—the host from a prompt-i
      - `ProtectedSecret` — flagged strong-security secrets (API keys, auth tokens, passwords, signing keys) that **never reach the AI model raw**:
        - **Metadata & opaque handle only:** The AI/harness sees only the key's name, description, and allowed scope (e.g., handle `{{POTEMKIN_SECRET:MY_API_KEY}}` or metadata listing `"MY_API_KEY" -> ["api.example.com"]`).
        - **Trusted-boundary reconstruction:** When the AI passes a handle in a network call (`potemkin-net`) or authorized `HostCommandBridge`, the host reconstructs the real value **only** at the trusted boundary and **only** when the target host/bridge matches the secret's allowlist (attempting to send the handle to an unapproved host or `echo` it fails/stays opaque).
-       - **Streaming LLM Egress Redactor (`SecretRedactor`):** Every output stream crossing from Potemkin back to the AI model (`stdout`, `stderr`, `read_file`, `vfs_diff`, `ExecEvent`, error traces) is scrubbed for every registered `ProtectedSecret` (including raw, URL-encoded, Base64, hex, and JSON-escaped variants) and replaced with `[REDACTED:<KEY_NAME>]`—preserving metadata so the AI and harness stay coherent while guaranteeing raw secrets never enter the LLM context window (even if a remote server echoes headers back!).
+       - **Streaming LLM Egress Redactor (`SecretRedactor`):** Every output stream crossing from Potemkin back to the AI model (`stdout`, `stderr`, `read_file`, `list_files`, `ExecEvent`, error traces) is scrubbed for every registered `ProtectedSecret` (including raw, URL-encoded, Base64, hex, and JSON-escaped variants) and replaced with `[REDACTED:<KEY_NAME>]`—preserving metadata so the AI and harness stay coherent while guaranteeing raw secrets never enter the LLM context window (even if a remote server echoes headers back!).
    - All secret buffers and derived keys are wiped from memory on drop (`zeroize`).
 4. **Optional At-Rest Sandbox Encryption (Off by Default):**
    - Ephemeral/dev sandboxes run with zero password friction by default.
@@ -231,7 +230,7 @@ pub trait CommandProvider: Send + Sync {
 #### Host Bridge Path Staging Contract
 When an embedder registers an external native binary via `HostCommandBridge`:
 1. Bridge parses/validates args against a typed per-tool policy (rejecting disallowed flags, e.g. arbitrary code execution switches if locked down).
-2. Virtual paths referencing permitted mounts (e.g. `/workspace/mix.wav`) are mapped to host paths—or materialized into a per-invocation temp staging dir when backed by `MemoryMount` or `CopyOnWriteMount`.
+2. Virtual paths referencing permitted mounts (e.g. `/workspace/mix.wav`) are mapped to host paths—or materialized into a per-invocation temp staging dir when backed by `MemoryMount`.
 3. Native process runs with a **scrubbed environment**, fixed working directory, stdout/stderr byte caps, and wall-clock timeout.
 4. Modified/created files in the staging dir are synced back into `potemkin-vfs` before returning the exit code.
 
@@ -263,7 +262,7 @@ let session = Potemkin::builder()
     .with_vault(Vault::open_encrypted(&vault_path, passphrase)?) // optional at-rest encryption (off by default)
     .env("FABER_PROJECT_NAME", "track-01") // per-sandbox override (raw host env stays hidden)
     .env_from_host("TZ")                   // optional explicit host env cherry-pick
-    .mount_cow("/home/faber/project", &project_dir)?
+    .mount_rw("/home/faber/project", &project_dir)?
     .mount_ro("/data/samples", &sample_pack_dir)?
     .network(NetworkPolicy::offline()) // or allow_domains(["api.example.com"]) with vault HostInjectOnly auth
     .limits(ExecLimits::audio_safe())
@@ -278,7 +277,7 @@ let session = Potemkin::builder()
 let out = session.exec_bash("python3 analyze.py /workspace/take1.wav | head -n 20").await?;
 
 // Or expose standard AI tools straight to fluers:
-let tools = session.harness().tool_definitions(); // bash, python, read_file, write_file, vfs_diff
+let tools = session.harness().tool_definitions(); // bash, python, read_file, write_file, list_files
 ```
 
 ---
