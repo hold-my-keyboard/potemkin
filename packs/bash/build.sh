@@ -4,19 +4,35 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PACKS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 CACHE_DIR="${POTEMKIN_PACKS_CACHE:-${PACKS_DIR}/cache}"
+DOWNLOADS_DIR="${CACHE_DIR}/downloads"
 TARGET_DIR="${CACHE_DIR}/build/bash"
+PATCHED_BRUSH="${CACHE_DIR}/build/brush-core-0.6.0"
 DIST_DIR="${CACHE_DIR}/dist/bash"
 TARGET="wasm32-wasip1"
+BRUSH_CRATE="${DOWNLOADS_DIR}/brush-core-0.6.0.crate"
+BRUSH_URL="https://static.crates.io/crates/brush-core/brush-core-0.6.0.crate"
 
 if [[ -z "${WASM_TOOLS_BIN:-}" ]] && [[ -x "${CACHE_DIR}/toolchain/wasm-tools-1.264.0-x86_64-linux/wasm-tools" ]]; then
   WASM_TOOLS_BIN="${CACHE_DIR}/toolchain/wasm-tools-1.264.0-x86_64-linux/wasm-tools"
 fi
 
-mkdir -p "${TARGET_DIR}" "${DIST_DIR}"
+mkdir -p "${DOWNLOADS_DIR}" "${TARGET_DIR}" "${DIST_DIR}"
 
-echo "[bash] Building potemkin-bash (brush-core 0.6.0 + brush-builtins 0.3.0) for ${TARGET}..."
+if [[ ! -f "${BRUSH_CRATE}" ]]; then
+  echo "[bash] Downloading brush-core 0.6.0 crate..."
+  curl -fsSL -o "${BRUSH_CRATE}" "${BRUSH_URL}"
+fi
+
+echo "[bash] Extracting and patching brush-core 0.6.0 for Potemkin WASI..."
+rm -rf "${PATCHED_BRUSH}"
+mkdir -p "${CACHE_DIR}/build"
+tar -xzf "${BRUSH_CRATE}" -C "${CACHE_DIR}/build"
+python3 "${SCRIPT_DIR}/patch-brush-core.py" "${PATCHED_BRUSH}"
+
+echo "[bash] Building potemkin-bash (patched brush-core 0.6.0 + brush-builtins 0.3.0) for ${TARGET}..."
 cargo build \
   --manifest-path "${SCRIPT_DIR}/Cargo.toml" \
+  --config "patch.crates-io.brush-core.path=\"${PATCHED_BRUSH}\"" \
   --target "${TARGET}" \
   --target-dir "${TARGET_DIR}" \
   --release
@@ -38,7 +54,7 @@ fi
 cat > "${DIST_DIR}/manifest.json" <<EOF
 {
   "id": "bash",
-  "version": "0.6.0",
+  "version": "0.6.0-potemkin.1",
   "license": "MIT",
   "binaries": [
     {

@@ -236,6 +236,7 @@ async fn gnu_bash_upstream_conformance_suite() {
             .unwrap_or_default();
         env.insert("THIS_SH".to_owned(), "/bin/bash".to_owned());
         env.insert("LC_ALL".to_owned(), "C".to_owned());
+        env.insert("PWD".to_owned(), "/tests".to_owned());
 
         let mut ctx = ProcessContext {
             pid: 1,

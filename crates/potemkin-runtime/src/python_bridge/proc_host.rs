@@ -171,6 +171,77 @@ pub(crate) fn add_proc_to_linker<T: PythonBridgeHost>(
         },
     )?;
 
+    linker.func_wrap(
+        M,
+        "host_getpid",
+        |caller: Caller<'_, T>| -> wasmtime::Result<i32> {
+            Ok(i32::try_from(caller.data().python_bridge().pid).unwrap_or(1))
+        },
+    )?;
+
+    linker.func_wrap(
+        M,
+        "host_stat",
+        |mut caller: Caller<'_, T>,
+         path_ptr: i32,
+         path_len: i32,
+         follow: i32,
+         out_ptr: i32|
+         -> wasmtime::Result<i32> {
+            let mem = get_memory(&mut caller)?;
+            let raw = match read_guest_bytes(&mem, &caller, path_ptr, path_len, 64 * 1024) {
+                Ok(b) => b,
+                Err(e) => return Ok(-e),
+            };
+            let Ok(path_str) = std::str::from_utf8(&raw) else {
+                return Ok(-WASI_EINVAL);
+            };
+            let bridge = caller.data().python_bridge().clone_handle_context();
+            let Ok(vfs_path) = crate::shell::resolve_vfs_path(&bridge.cwd, path_str) else {
+                return Ok(-WASI_EINVAL);
+            };
+            let proc_info = ProcessContextInfo {
+                pid: bridge.pid,
+                uid: bridge.uid,
+                gid: bridge.gid,
+                umask: bridge.umask,
+                cwd: bridge.cwd.clone(),
+                open_fds: Vec::new(),
+            };
+            let meta = match bridge.vfs.stat_with_ctx(&proc_info, &vfs_path, follow != 0) {
+                Ok(m) => m,
+                Err(potemkin_vfs::VfsError::NotFound(_)) => return Ok(-WASI_ENOENT),
+                Err(potemkin_vfs::VfsError::PermissionDenied(_)) => return Ok(-WASI_EACCES),
+                Err(potemkin_vfs::VfsError::NotADirectory(_)) => return Ok(-WASI_ENOTDIR),
+                Err(_) => return Ok(-WASI_EIO),
+            };
+            let ftype: u32 = match meta.file_type {
+                FileType::File => 1,
+                FileType::Dir => 2,
+                FileType::Symlink => 3,
+                FileType::CharDevice => 4,
+                FileType::BlockDevice => 5,
+                FileType::Fifo => 6,
+            };
+            let mut out = [0u8; 40];
+            out[0..4].copy_from_slice(&meta.mode.to_le_bytes());
+            out[4..8].copy_from_slice(&meta.uid.to_le_bytes());
+            out[8..12].copy_from_slice(&meta.gid.to_le_bytes());
+            out[12..16].copy_from_slice(&ftype.to_le_bytes());
+            out[16..24].copy_from_slice(&meta.ino.to_le_bytes());
+            out[24..32].copy_from_slice(&1u64.to_le_bytes());
+            out[32..36].copy_from_slice(&bridge.uid.to_le_bytes());
+            out[36..40].copy_from_slice(&bridge.gid.to_le_bytes());
+            let Ok(off) = u32::try_from(out_ptr) else {
+                return Ok(-WASI_EFAULT);
+            };
+            if mem.write(&mut caller, off as usize, &out).is_err() {
+                return Ok(-WASI_EFAULT);
+            }
+            Ok(0)
+        },
+    )?;
+
     Ok(())
 }
 

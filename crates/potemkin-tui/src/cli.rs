@@ -488,6 +488,8 @@ mod tests {
             "--bridge",
             "faber",
             "--audio-safe",
+            "--timeout-secs",
+            "60",
         ])
         .unwrap();
 

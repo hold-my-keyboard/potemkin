@@ -797,6 +797,7 @@ impl HarnessSession {
 
         let env = match self.resolve_session_env() {
             Ok(mut e) => {
+                e.insert("PWD".to_owned(), self.default_cwd.as_str().to_owned());
                 if add_python_env {
                     for (k, v) in python_default_env(&self.config.user) {
                         e.entry(k).or_insert(v);

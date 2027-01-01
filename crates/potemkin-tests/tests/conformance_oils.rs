@@ -538,8 +538,9 @@ async fn oils_spec_conformance_suite() {
             };
             let vault = Arc::new(SandboxVault::new());
             let env_policy = EnvPolicy::new("user");
-            let env = resolve_guest_env("user", Some(&env_policy), &vault, &BTreeMap::new())
+            let mut env = resolve_guest_env("user", Some(&env_policy), &vault, &BTreeMap::new())
                 .unwrap_or_default();
+            env.insert("PWD".to_owned(), "/workspace".to_owned());
 
             let ctx = ProcessContext {
                 pid: 1,

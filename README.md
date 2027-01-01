@@ -34,8 +34,8 @@ Potemkin is a **working early release (`v0.1.0`)**, built and tested on Linux (p
 - **POSIX VFS (`conformance_posix_fs`, `pjdfstest`-style):** **3 / 3 suites pass** (`MemoryMount`, `HostMount` RW/RO, cross-mount `EXDEV`, and `/dev`/`/proc`/`/sys` coherence).
 - **GNU coreutils `9.13` behavioral checks (inside `bash.wasm`):** **20 / 20 checks pass** (including `ls`, `cp`, `mv`, `rm`, `ln`, `chmod`, `stat`, `sort`, `uniq`, `cut`, `tr`, `wc`, `head`, `tail`, `base64`, `sha256sum`, `seq`, `split`, `basename`, `dirname`).
 - **Upstream `jqlang/jq` (`jq-1.8.2` `jq.test` vs `jaq.wasm`):** **339 / 525 passed**, 186 failed, 19 `%%FAIL` skipped.
-- **Upstream Oils (`oils-for-unix`) spec suite (inside `bash.wasm`, 36 suites, 1,097 cases):** **609 / 781 runnable passed** (+35 vs host shell), 172 failed (88 output diff, 73 exit-code diff, 9 timeout, 2 Wasm crash safely contained), 316 skipped.
-- **Upstream GNU Bash `5.2.37` (inside `bash.wasm`, 28 suites):** **2 / 28 suites exact match** (`invert`, `strip`), 26 diff/error (23 output/wording diffs, 2 timeouts on `set-e` and `test`, 1 Wasm crash on `redir` safely contained inside Wasmtime).
+- **Upstream Oils (`oils-for-unix`) spec suite (inside patched `bash.wasm`, 36 suites, 1,097 cases):** **614 / 781 runnable passed** (+40 vs old host shell), **0 crashes**, 167 failed (86 output diff, 71 exit-code diff, 10 timeout), 316 skipped.
+- **Upstream GNU Bash `5.2.37` (inside patched `bash.wasm`, 28 suites):** **2 / 28 suites exact match** (`invert`, `strip`), **0 crashes**, **0 timeouts**, 26 output/wording diffs.
 - **Cross-platform CI:** Built and verified on Linux and browser (`wasm32-unknown-unknown`) so far. Native Windows and macOS runtime test runs (especially Windows host-mount confinement and CRLF/case-sensitivity edge cases) are still ahead.
 - **Security audit tool:** `cargo audit` has not been run yet on this build machine (`cargo-audit` is not installed locally).
 

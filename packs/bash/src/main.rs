@@ -86,7 +86,7 @@ type PotemkinExtensions = ShellExtensionsImpl<DefaultErrorFormatter, PotemkinPro
 
 impl ProcessLauncher for PotemkinProcessLauncher {
     fn spawn(&self, request: LaunchRequest) -> Result<ChildProcess, io::Error> {
-        Ok(ChildProcess::from_future(async move {
+        let join = tokio::spawn(async move {
             let open_files = request.open_files;
             let mut stdin_bytes = Vec::new();
             if let Some(mut stdin_file) = open_files.try_fd(OpenFiles::STDIN_FD).cloned() {
@@ -160,6 +160,11 @@ impl ProcessLauncher for PotemkinProcessLauncher {
             drop(open_files);
 
             Ok(ExecutionResult::new((resp.code & 0xff) as u8))
+        });
+
+        Ok(ChildProcess::from_future(async move {
+            join.await
+                .unwrap_or_else(|e| Err(io::Error::other(e.to_string())))
         }))
     }
 }
@@ -527,14 +532,12 @@ async fn run_main() -> u8 {
         BuiltinSet::BashMode
     };
 
-    let initial_wd = std::env::var("PWD")
-        .ok()
+    let initial_wd = ["PWD", "HOME"]
+        .into_iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .chain(["/workspace".to_owned(), "/tmp".to_owned()])
         .map(PathBuf::from)
-        .filter(|p| p.exists())
-        .or_else(|| {
-            let ws = PathBuf::from("/workspace");
-            ws.exists().then_some(ws)
-        })
+        .find(|p| p.is_dir())
         .unwrap_or_else(|| PathBuf::from("/"));
 
     let mut builder = Shell::builder_with_extensions::<PotemkinExtensions>()

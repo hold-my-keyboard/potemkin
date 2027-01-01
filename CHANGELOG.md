@@ -25,6 +25,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Shell `chmod` builtin:** Added octal, symbolic, and `-R` `chmod` builtin in `potemkin-runtime` after `gnu_coreutils_behavioral_verification` exposed that WASI Preview 1 `coreutils.wasm` `chmod` is a no-op.
 
 ### Fixed
+- **Zero crashes in `bash.wasm` (and zero GNU Bash timeouts):** Added `potemkin_proc::{host_getpid, host_stat}` (Wasmtime + browser), reproducible `packs/bash/patch-brush-core.py` (replacing panicking `std::process::id()` with `host_getpid()` for `$$` and `$BASHPID`, opening `/dev/null` in `open_null_file`, and wiring real POSIX `PathExt` checks via `host_stat`), eager `tokio::spawn` in `PotemkinProcessLauncher`, `PWD` forwarding, and piped `stdin` handling for `cat` in `web/wasi-p1.js`.
+  - Oils spec inside `bash.wasm`: **614 / 781 runnable pass** (**0 crashes**, up from 609; 86 stdout diff, 71 status diff, 10 timeout, 316 skipped).
+  - GNU Bash `5.2.37` inside `bash.wasm`: **2 / 28 exact match**, **0 crashes**, **0 timeouts** (down from 1 crash + 2 timeouts), 26 diffs.
+  - GNU coreutils `9.13` behavioral checks inside `bash.wasm`: **20 / 20 pass**.
 - Shell conformance fixes in `potemkin-runtime`: `eval_script_with_flow()` propagating `ControlFlow` out of `eval` and `source`, `eval --` support, `printf %q` / integer precision zero-padding / char & octal constants, and associative array quoted subscript lookup.
 - Added missing `wasi_snapshot_preview1` imports (`path_link`, `path_readlink`, `path_rename`, `path_symlink`, `path_filestat_set_times`, `fd_advise`, `fd_filestat_set_size`) to `web/wasi-p1.js` so `jaq.wasm` and `coreutils.wasm` instantiate cleanly in the browser.
 

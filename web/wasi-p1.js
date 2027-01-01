@@ -486,12 +486,24 @@ function makePotemkinProcImports(memRef, sandbox, compiledTools) {
       };
     }
 
+    // Handle piped stdin directly for common browser built-in filters when no file arg is given.
+    const stdinText = dec.decode(stdinBytes);
+    const hasFileArg = args.some((a) => !a.startsWith("-") && a !== "-");
+    if (base === "cat" && !hasFileArg && stdinBytes.length > 0) {
+      return {
+        code: 0,
+        stdout_b64: bytesToB64(stdinBytes),
+        stderr_b64: "",
+      };
+    }
+
     const line = [base, ...args.map(shellQuote)].join(" ");
     const raw = sandbox.exec(line);
     const parsed = JSON.parse(raw);
     if (parsed.delegated) {
       return null;
     }
+    const _unusedStdin = stdinText;
     return {
       code: parsed.exit_code || 0,
       stdout_b64: bytesToB64(enc.encode(parsed.stdout || "")),
@@ -527,6 +539,36 @@ function makePotemkinProcImports(memRef, sandbox, compiledTools) {
       new Uint8Array(memRef.memory.buffer).set(bytes, outPtr);
       results.delete(handle);
       return bytes.length;
+    },
+    host_getpid() {
+      return 10;
+    },
+    host_stat(pathPtr, pathLen, _follow, outPtr) {
+      try {
+        const mem = new Uint8Array(memRef.memory.buffer);
+        const dv = new DataView(memRef.memory.buffer);
+        const path = dec.decode(mem.subarray(pathPtr, pathPtr + pathLen));
+        const stat = JSON.parse(sandbox.vfs_stat_json(path));
+        const mode = parseInt(stat.mode || "0", 8) || 0;
+        const ftype =
+          stat.file_type === "file" ? 1 :
+          stat.file_type === "dir" ? 2 :
+          stat.file_type === "symlink" ? 3 :
+          stat.file_type === "char" ? 4 :
+          stat.file_type === "block" ? 5 :
+          stat.file_type === "fifo" ? 6 : 0;
+        dv.setUint32(outPtr, mode, true);
+        dv.setUint32(outPtr + 4, stat.uid || 0, true);
+        dv.setUint32(outPtr + 8, stat.gid || 0, true);
+        dv.setUint32(outPtr + 12, ftype, true);
+        dv.setBigUint64(outPtr + 16, 1n, true);
+        dv.setBigUint64(outPtr + 24, 1n, true);
+        dv.setUint32(outPtr + 32, 1000, true);
+        dv.setUint32(outPtr + 36, 1000, true);
+        return 0;
+      } catch {
+        return -ENOENT;
+      }
     },
   };
 }
